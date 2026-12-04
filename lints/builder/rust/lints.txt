@@ -1,0 +1,49 @@
+# Rust builder sub-role, Tier 0: the lint list the hook enforces.
+# One lint per line: LEVEL NAME  # the habit it stops. LEVEL is deny or forbid.
+# Names come from research/s1-rust.md (rust-clippy source at 390f713) and were run on clippy 0.1.100.
+
+# rustc
+forbid unsafe_code                      # unsafe used to get past the borrow checker; also blocks static mut
+deny unused_must_use                    # a dropped Result is a swallowed error
+deny unfulfilled_lint_expectations      # Option 1 bans #[expect] too; kept as belt-and-suspenders in clippy
+deny dead_code                          # code left over from an abandoned attempt
+deny unused_mut                         # mut that is never mutated
+
+# no hidden panics
+deny clippy::unwrap_used
+deny clippy::expect_used
+deny clippy::panic
+deny clippy::todo
+deny clippy::unimplemented
+deny clippy::unreachable
+deny clippy::indexing_slicing
+deny clippy::string_slice
+deny clippy::get_unwrap
+deny clippy::dbg_macro
+
+# Option 1 universal zero suppressions (no #[allow] or #[expect]; stop and report on conflict)
+deny clippy::allow_attributes           # Option 1: no #[allow] or #[expect] suppressions; stop and report on conflict
+deny clippy::allow_attributes_without_reason
+
+# swallowed errors
+deny clippy::map_err_ignore
+deny clippy::let_underscore_must_use
+deny clippy::unused_result_ok
+
+# unsafe discipline, for a crate Drake opts out of the forbid
+deny clippy::undocumented_unsafe_blocks
+
+# clone as a way past the borrow checker
+deny clippy::clone_on_ref_ptr
+deny clippy::redundant_clone
+
+# shared mutable state
+deny clippy::rc_mutex
+deny clippy::mutex_atomic
+deny clippy::mutex_integer
+deny clippy::disallowed_types           # the type list is in clippy.toml
+
+# less mutation, more iterators
+deny clippy::mut_mut
+deny clippy::needless_pass_by_ref_mut
+deny clippy::needless_range_loop

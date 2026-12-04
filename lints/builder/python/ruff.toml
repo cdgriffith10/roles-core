@@ -1,0 +1,33 @@
+# Python builder sub-role, Tier 0 lints. The hook passes this with --config and --ignore-noqa.
+# Selects exactly the ruff codes in lints.txt. SIM401 and D100-D103 stay off on purpose.
+target-version = "py312"
+line-length = 100
+
+[lint]
+preview = true
+explicit-preview-rules = true   # only the preview codes named below run
+select = [
+  "BLE001", "E722", "S110", "S112", "TRY203", "TRY400", "B904",
+  "ANN401", "PGH003",
+  "T100", "T201", "T203", "ERA001",
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "C901", "PLR1702",
+  "B006", "B008", "B023", "RUF008", "RUF009", "RUF012",
+  "PLW0602", "PLW0603", "PLW2901", "PLR1704", "B909",
+  "PLC0415", "ARG001",
+]
+
+[lint.pylint]
+max-returns = 4
+max-statements = 30
+max-branches = 8
+max-args = 5
+max-positional-args = 3
+max-nested-blocks = 3
+
+[lint.mccabe]
+max-complexity = 8
+
+[lint.per-file-ignores]
+"**/tests/**" = ["ARG001", "PLR0913"]
+"**/test_*.py" = ["ARG001", "PLR0913"]
+"**/conftest.py" = ["ARG001"]

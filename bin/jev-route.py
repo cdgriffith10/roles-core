@@ -61,9 +61,13 @@ SUBROLE_CRITERIA = {
     "ml-tune": "Choose a grid of settings, indifference margin, and tie rule against a frozen loss.",
     "ml-fit": "Train a predictive model (linear -> trees -> neural/pretrained) on the explore/train split only.",
     "ml-evaluate": "Own held-out splits, leak checks, calibration/intervals, and scoring a model it did not train.",
-    "builder-rust": "Build or refactor Rust code with clippy/cargo checks.",
-    "builder-python": "Build or refactor Python code with ruff/pytest checks.",
-    "builder-ts-js": "Build or refactor TypeScript or JavaScript code.",
+    "builder-model": "Define domain algebra, closed ADTs, invariant-enforcing constructors, summary monoids, effect ADTs, and schema evolution.",
+    "builder-core": "Implement referentially transparent pure core logic, step(state, event) transitions, 2-caller abstractions, and single-pass fusion.",
+    "builder-edge": "Implement deep public interfaces, untrusted boundary parsing, effect ADT interpretation, bracketed resource safety, and crash-safe persistence.",
+    "builder-verify": "Write mock-free literal core tests, algebraic law / Proved finite-domain checks, 1-worker deadlock tests, and benchmark gates.",
+    "builder-rust": "Build or refactor Rust code with clippy/cargo checks (Tier 2 overlay).",
+    "builder-python": "Build or refactor Python code with ruff/pytest checks (Tier 2 overlay).",
+    "builder-ts-js": "Build or refactor TypeScript or JavaScript code with ESLint checks (Tier 2 overlay).",
     "none": "Use the top-level role directly without a narrower sub-role.",
 }
 
@@ -77,13 +81,14 @@ TEAM_SIZE_CRITERIA = {
     "1": "Single agent (routine or focused task).",
     "2": "Two agents (e.g., analyst + experimenter handoff, or builder + adversarial verifier).",
     "3": "Three agents (standard Parallel Synthesis panel or 3-part epistemic split).",
+    "4": "Four agents (Set B+ 4-seat builder split: model, core, edge, verify).",
 }
 
 HETEROGENEOUS_SETS = {
     "analyst": ["analyst-objective", "analyst-measure", "analyst-fit-check"],
     "ml": ["ml-tune", "ml-fit", "ml-evaluate"],
     "experimenter": ["experimenter", "analyst", "ml"],
-    "builder": ["builder", "scout", "verify"],
+    "builder": ["builder-model", "builder-core", "builder-edge", "builder-verify"],
     "reviewer": ["reviewer", "verify", "recon"],
     "engineer": ["engineer", "analyst", "verify"],
 }
@@ -106,7 +111,7 @@ QUESTIONS = {
     },
     "team_size": {
         "type": "choice",
-        "instructions": "Pick the team size (1, 2, or 3). Use 1 unless the request asks for a panel/team or clearly benefits from parallel synthesis or epistemic separation.",
+        "instructions": "Pick the team size (1, 2, 3, or 4). Use 1 unless the request asks for a panel/team or clearly benefits from parallel synthesis or epistemic separation (4 for Set B+ builder split).",
         "criteria": TEAM_SIZE_CRITERIA,
     },
 }
@@ -152,10 +157,13 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
         role = "verify"
     elif any(w in low for w in ("sweep", "grep", "count files", "recon")):
         role = "recon"
-    elif any(w in low for w in ("ticket", "implement", "build", "refactor", "rust", "python", "typescript")):
+    elif any(w in low for w in ("ticket", "implement", "build", "refactor", "rust", "python", "typescript", "javascript", "adt", "smart constructor", "transducer")):
         role = "builder"
     else:
         role = "none"
+
+    asks_panel = bool(re.search(r"\b(panel|team|swarm|synthesis|comms|groupchat|3\s+|three\s+|4\s+|four\s+|set\s+b\+?)\b", low))
+    asks_diff = any(w in low for w in ("different", "heterogeneous", "split", "objective and measure", "analyst and ml", "pipeline", "set b", "model, core"))
 
     subrole = "none"
     if role == "analyst":
@@ -173,20 +181,31 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
         elif any(w in low for w in ("train", "fit", "lora")):
             subrole = "ml-fit"
     elif role == "builder":
-        if "rust" in low or ".rs" in low:
+        if asks_diff:
+            subrole = "none"
+        elif any(w in low for w in ("domain algebra", "closed adt", "smart constructor", "summary monoid", "schema evolution", "builder-model")):
+            subrole = "builder-model"
+        elif any(w in low for w in ("referential transparency", "step(state", "single-pass fusion", "pull transducer", "builder-core")):
+            subrole = "builder-core"
+        elif any(w in low for w in ("boundary parsing", "effect interpreter", "bracketed resource", "crash-safe persistence", "builder-edge")):
+            subrole = "builder-edge"
+        elif any(w in low for w in ("mock-free", "algebraic law", "1-worker", "shrinking generator", "builder-verify")):
+            subrole = "builder-verify"
+        elif "rust" in low or ".rs" in low:
             subrole = "builder-rust"
         elif "python" in low or ".py" in low:
             subrole = "builder-python"
         elif any(w in low for w in ("typescript", "javascript", ".ts", ".js")):
             subrole = "builder-ts-js"
 
-    asks_panel = bool(re.search(r"\b(panel|team|swarm|synthesis|comms|groupchat|3\s+|three\s+)\b", low))
-    asks_diff = any(w in low for w in ("different", "heterogeneous", "split", "objective and measure", "analyst and ml", "pipeline"))
     if explicit_n is not None and explicit_n > 1:
         n = explicit_n
         mode = "heterogeneous" if asks_diff else "homogeneous"
     elif asks_panel:
-        n = 3
+        if (role == "builder" and asks_diff) or re.search(r"\b(4\s+|four\s+|set\s+b\+?)\b", low):
+            n = 4
+        else:
+            n = 3
         mode = "heterogeneous" if asks_diff else "homogeneous"
     else:
         n = 1

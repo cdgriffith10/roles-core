@@ -1,0 +1,11 @@
+rule	concept	remediation
+B006	Mutable default argument	Replace the mutable default with None and bind an immutable tuple/frozenset or fresh local default inside the function body.
+B023	Late-binding closure over loop variable	Bind the loop value explicitly as a default argument (lambda x=x: ...) or use a named helper function/comprehension instead of closing over the loop name.
+BLE001	Blind except Exception catch	Catch only the specific exception type(s) the edge can handle and convert them to an Ok/Err value; let unexpected bugs propagate.
+CUSTOM-FROZEN	Mutable dataclass in core	Add @dataclass(frozen=True, slots=True) with immutable fields (tuple, frozenset, frozen dataclasses) and return updated copies via dataclasses.replace.
+CUSTOM-MUTARG	In-place mutation of function argument	Compute and return a new value or copy locally inside the function without mutating caller-owned parameters; pass Sequence or Mapping for read-only inputs.
+clippy::unwrap_used	Unchecked unwrap panic risk	Return Option/Result to the caller or handle the None/Err case explicitly; keep unwrap() restricted to #[cfg(test)] tests.
+clippy::disallowed_types	Interior mutability or lock in core	Pass state explicitly as fn step(state, event) -> State; for concurrent Rust tasks, use a single-owner task with mpsc/oneshot channels or stop and report if lock-based sharing is required.
+functional/no-throw-statements	Exception thrown instead of Result value	Return { ok: true, value } | { ok: false, error } with a kind-tagged error for expected failures; catch throwing third-party libs only at the edge and convert them there.
+@typescript-eslint/return-await	Lost stack/catch bypass on returned promise	Write return await promise inside try/catch blocks so rejections are caught locally at the edge instead of escaping the catch.
+@typescript-eslint/no-floating-promises	Fire-and-forget unawaited promise	Await the promise, pass it to Promise.all/allSettled, or return it explicitly so rejections and cancellation are never dropped silently.

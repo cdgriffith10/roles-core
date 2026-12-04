@@ -1,0 +1,10 @@
+# Rust builder sub-role, Tier 0. The hook points CLIPPY_CONF_DIR here.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+disallowed-types = [
+  { path = "std::cell::RefCell", reason = "no interior mutability; pass state as a value" },
+  { path = "std::cell::Cell", reason = "no interior mutability; pass state as a value" },
+  { path = "std::sync::Mutex", reason = "pass state explicitly or use a channel" },
+]

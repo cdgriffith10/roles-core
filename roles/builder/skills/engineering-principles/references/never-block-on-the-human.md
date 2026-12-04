@@ -14,5 +14,6 @@ The human supervises asynchronously. Stay unblocked: make reasonable decisions, 
 
 **Boundaries (these override the pattern):**
 - **Irreversible or external actions still need confirmation:** force-push, deleting data or branches, dropping DB tables without a migration, sending messages, anything that leaves the machine — and whatever the workspace `AGENTS.md` says to ask first about. Follow standing permissions the owner has given (e.g. for pushing and triggering the build webhook); without one, ask.
-- **Reversible actions** (writing code locally, editing notes, splitting tasks, running tests) proceed without blocking.
+- **Lint or hook conflicts stop execution:** A lint or hook rule that conflicts with the ticket is a stop-and-report boundary, never something to work around or suppress.
+- **Reversible actions** (writing code locally, editing notes, splitting tasks, running tests) proceed without blocking unless a lint/hook conflict applies.
 - **Product direction** comes from the owner. *Execution* should not block on him.

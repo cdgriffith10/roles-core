@@ -13,6 +13,6 @@ Make simplification a continual investment: leave the design slightly simpler an
 - Sequence removal before construction (delete dead code, unused composables, unused DAO queries, stale prefs first — in its own commit).
 - Cut before you polish: get to the minimum before investing in quality.
 - Design for observed usage, not speculative edge cases.
-- No speculative validators, parsers, or guards beyond what the spec demands.
+- No speculative validators, parsers, or guards beyond what the spec demands (boundary parsing of untrusted external input once at the edge is required, not speculative; defensive re-checks inside the pure core are speculative).
 - Simplify instructions and prompts (e.g. the Gemini prompts): remove redundant instructions and excess templates.
 - When a reference or doc has no novel content, delete it rather than leaving a stub.

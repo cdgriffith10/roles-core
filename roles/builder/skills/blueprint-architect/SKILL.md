@@ -10,12 +10,11 @@ Turn one ticket into a written implementation plan before any code is changed. `
 ## Steps
 1. **Load the graph.** When `[ -x ~/.local/bin/codegraph ]`, run `~/.local/bin/codegraph callers|ask|grep ...` from the repo's checkout to find the layers, callers and interfaces the change touches. It reads the base branch's graph, so also `git grep` the branch. Without it, or when the query fails, find them with `git grep`. Done when you know every caller of the code you will change.
 2. **Pin down the ticket.** The ticket is the spec and Drake approved it. Restate it in one or two sentences and list the user-visible behavior. Record any choice it leaves open under "Assumptions"; ask nobody. Done when the scope is unambiguous.
-3. **Read only the affected files.** Use the graph to choose the screens, ViewModel functions, repository/DAO methods, entities and API clients involved. Read those files in full and read nothing else. Done when every file the change touches has been opened.
+3. **Read only the affected files.** Use the graph to choose the types, core functions and edge code (storage, API clients, screens, commands) involved. Read those files in full and read nothing else. Done when every file the change touches has been opened.
 4. **Design the change**, layer by layer:
-   - Data: new or changed entities and fields, the DAO queries, and the database version bump with a migration for every schema change
-   - Logic: the repository and ViewModel functions to add or change
-   - UI: the screens and components to add or change, plus navigation routes
-   - External calls: API clients. Respect the project rules the repo records, such as rate limits and fallback rules
+   - Types: new or changed data types and the states each one allows
+   - Core: the pure functions to add or change, each with its signature
+   - Edge: the code that reads or writes — storage (with a migration for every schema change), external calls (respecting the rate limits and fallback rules the repo records), screens, commands, and routes
    Done when each layer reads "none" or lists concrete file + symbol names that exist in the graph or are clearly marked NEW.
 5. **Write the blueprint** to `blueprints/YYYY-MM-DD-t<n>-<slug>.md` using `templates/BLUEPRINT.md`. Never overwrite an existing file in `blueprints/`. Number the ordered task list so that each task leaves the app compiling. Its acceptance criteria are the ticket's **Done when** boxes, word for word. List each step left to an agent and the judgment it needs; a step with no judgment to name becomes code. Done when the file exists and every task names its files and has a check.
 6. **Hand off.** Commit the blueprint on the branch and do not push. Return its path, the commit sha, the assumptions and the risks. Done when the commit exists.

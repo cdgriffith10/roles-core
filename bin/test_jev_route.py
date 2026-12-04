@@ -108,6 +108,58 @@ class TestJevRoute(unittest.TestCase):
         self.assertEqual(res_nk["role"], "experimenter")
         self.assertEqual(res_nk["reason"], "not_configured")
 
+    def test_heterogeneous_builder_set_b_plus_panel_expands_four_subroles(self):
+        # fails if Set B+ heterogeneous builder panel fails to emit all 4 seats
+        res = jev_route.route_request(
+            "Build a heterogeneous Set B+ builder team to model, implement core, wire edge, and verify",
+            api_key="test-key",
+            post=fake_post("builder", "builder-model", "heterogeneous", "4"),
+        )
+        self.assertEqual(res["source"], "jev")
+        self.assertEqual(res["role"], "builder")
+        self.assertEqual(
+            res["subroles"],
+            ["builder-model", "builder-core", "builder-edge", "builder-verify"],
+        )
+        self.assertEqual(res["mode"], "heterogeneous")
+        self.assertEqual(res["n"], 4)
+        self.assertEqual(res["comms_protocol"], "blind-commit-then-1-round-comms")
+
+        fb = jev_route.route_request(
+            "Assemble a heterogeneous builder team for this ticket",
+            api_key="",
+        )
+        self.assertEqual(fb["source"], "fallback")
+        self.assertEqual(fb["role"], "builder")
+        self.assertEqual(
+            fb["subroles"],
+            ["builder-model", "builder-core", "builder-edge", "builder-verify"],
+        )
+        self.assertEqual(fb["n"], 4)
+        self.assertEqual(fb["mode"], "heterogeneous")
+
+    def test_single_language_builder_fallback_routing(self):
+        # fails if fallback drops Tier 2 language routing or Set B+ single-seat routing
+        rs = jev_route.route_request("Implement this Rust ticket in .rs", api_key="")
+        self.assertEqual(rs["role"], "builder")
+        self.assertEqual(rs["subroles"], ["builder-rust"])
+        self.assertEqual(rs["mode"], "single")
+
+        py = jev_route.route_request("Refactor the Python parser", api_key="")
+        self.assertEqual(py["role"], "builder")
+        self.assertEqual(py["subroles"], ["builder-python"])
+        self.assertEqual(py["mode"], "single")
+
+        ts = jev_route.route_request("Build a TypeScript handler", api_key="")
+        self.assertEqual(ts["role"], "builder")
+        self.assertEqual(ts["subroles"], ["builder-ts-js"])
+        self.assertEqual(ts["mode"], "single")
+
+        model = jev_route.route_request("Implement closed ADT and smart constructor for ticket", api_key="")
+        self.assertEqual(model["role"], "builder")
+        self.assertEqual(model["subroles"], ["builder-model"])
+        self.assertEqual(model["mode"], "single")
+
 
 if __name__ == "__main__":
     unittest.main()

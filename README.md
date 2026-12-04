@@ -38,9 +38,13 @@ A **role / sub-role** is a top-down epistemic boundary that decides *how an agen
 * **`ml-tune`** ([`subroles/ml/tune.md`](subroles/ml/tune.md)) — Selects which block or model settings earn trials and defines the pre-registered grid, indifference margin, and tie rule against a frozen loss.
 * **`ml-fit`** ([`subroles/ml/fit.md`](subroles/ml/fit.md)) — Trains models on the explore/training split only (climbing linear $\to$ trees $\to$ probabilistic/neural) and hands off a reproducible rebuild script without reading held-out scores.
 * **`ml-evaluate`** ([`subroles/ml/evaluate.md`](subroles/ml/evaluate.md)) — Owns held-out splits, leak checks, baseline comparisons, and calibration/uncertainty scoring for models it did not train.
-* **`builder-rust`** ([`subroles/builder/builder-rust.md`](subroles/builder/builder-rust.md)) — Rust step-zero language profile pairing clippy/rustc lints with concise un-lintable rules for ownership, `JoinHandle` hygiene, and local simplicity.
-* **`builder-python`** ([`subroles/builder/builder-python.md`](subroles/builder/builder-python.md)) — Python step-zero language profile pairing ruff checks with concise rules against unrequested fallbacks, shims, and test weakening.
-* **`builder-ts-js`** ([`subroles/builder/builder-ts-js.md`](subroles/builder/builder-ts-js.md)) — TypeScript/JavaScript step-zero language profile pairing ESLint/Oxlint checks with strict typing, boundary parsing, and zero-fallback discipline.
+* **`builder-model`** ([`subroles/builder/model.md`](subroles/builder/model.md)) — Owns domain algebra, closed ADTs, invariant-enforcing constructors, associative summary monoids, effect ADTs, precision data comments, and schema evolution.
+* **`builder-core`** ([`subroles/builder/core.md`](subroles/builder/core.md)) — Owns referential transparency, pure `step(state, event)` transitions, 2-caller parametric abstractions, weakest-sufficient sequencing, pull transducers, single-pass fusion, and APOSD cohesion.
+* **`builder-edge`** ([`subroles/builder/edge.md`](subroles/builder/edge.md)) — Owns deep public interfaces, boundary parsing, effect ADT interpretation, aggregated D8 error handling, bracketed resource safety, and crash-safe persistence.
+* **`builder-verify`** ([`subroles/builder/verify.md`](subroles/builder/verify.md)) — Owns mock-free literal core tests, pure in-memory effect interpreters, algebraic law / `Proved` checks, 1-worker bounded-pool deadlock & early-halt tests, and benchmark gates.
+* **`builder-rust`** ([`subroles/builder/builder-rust.md`](subroles/builder/builder-rust.md)) — Tier 2 Rust production overlay pairing `lints/builder/rust/` (`clippy.toml` + `lints.txt` + Option 1 zero-suppression scan) with ownership, `serde` edge DTOs, and `tokio` cancellation hygiene.
+* **`builder-python`** ([`subroles/builder/builder-python.md`](subroles/builder/builder-python.md)) — Tier 2 Python production overlay pairing `lints/builder/python/` (`ruff.toml` + AST checks + `--ignore-noqa`) with frozen dataclasses, `Ok`/`Err`, `TaskGroup`/`ExitStack`, and C-ext boundary rules.
+* **`builder-ts-js`** ([`subroles/builder/builder-ts-js.md`](subroles/builder/builder-ts-js.md)) — Tier 2 TypeScript/JavaScript production overlay pairing `lints/builder/ts-js/` (`eslint.config.mjs` + `tsconfig.lint.json` + `--no-inline-config`) with strict typing, bounded async, and ESM/CJS hygiene.
 
 ---
 
@@ -132,15 +136,26 @@ experimenter
 ```
 
 ### `builder`, `reviewer`, `scout` (`microfactory` Stack)
+The builder stack uses a **3-tier architecture**:
+- **Tier 0 (`lints/builder/{python,rust,ts-js}/` + `rule-notes.tsv`):** Cast-wide post-edit hooks for `builder` and `builder-*`, enforcing **Option 1 universal zero suppressions** (`--ignore-noqa`, `--no-inline-config`, and `#[allow]`/`#[expect]` file scan).
+- **Tier 1 (`roles/builder/builder.md` + Set B+ sub-roles):** Language-agnostic functional core + anti-gaming root and the 4 Set B+ seats (`builder-model`, `builder-core`, `builder-edge`, `builder-verify`).
+- **Tier 2 (`subroles/builder/builder-{rust,python,ts-js}.md` + `ROUTING.md`):** Thin bottom-up production language overlays injected deterministically by write-set extension before the run.
+
+**Skill-hygiene boundary:** Keep procedural skills lean (1–2 non-conflicting tools per run). Deep FP reference material stays on-demand in `roles/builder/skills/fp-deep-patterns/SKILL.md` — never loaded by default and never a child sub-role.
+
 ```text
-builder (+ language step-zero profiles: builder-rust, builder-python, builder-ts-js)
+builder
+├── Tier 0: lints/builder/{python,rust,ts-js}/ + rule-notes.tsv
+├── Tier 1 (Set B+ sub-roles): builder-model, builder-core, builder-edge, builder-verify
+├── Tier 2 (ROUTING.md overlays): builder-rust, builder-python, builder-ts-js
 └── roles/builder/skills/
     ├── ticket/                   # end-to-end worktree ticket build workflow
     ├── tdd/                      # red-green loop, tests.md, mocking.md
-    ├── blueprint-architect/      # blueprint templates
+    ├── blueprint-architect/      # blueprint templates (Types / Core / Edge)
     ├── codebase-design/          # DESIGN-IT-TWICE.md, DEEPENING.md
-    ├── software-design-doctrine/ # house engineering invariants
+    ├── software-design-doctrine/ # house engineering invariants (D0-D9, D8 overridden)
     ├── engineering-principles/   # 24 focused reference principles
+    ├── fp-deep-patterns/         # on-demand deep FP (library/combinator/algorithmic cores only)
     └── deslop/                   # diff cleanup before PR hand-back
 
 reviewer
@@ -165,7 +180,8 @@ Understanding **who invokes what** keeps roles predictable across every runtime:
 |---|---|---|
 | **Tier 1 Primary Roles** | `experimenter`, `analyst`, `ml`, `builder`, `reviewer`, `engineer` | **Invoked manually by you** — via CLI flag (`claude --agent experimenter`, `claude --agent analyst`), by asking your main session to invoke the role, or at fixed **`microfactory`** pipeline points (`builder` / `reviewer`). |
 | **Helper Seats** | `scout`, `recon`, `verify`, `finder` | Follow the exact same role/skill principles as Tier 1, but are **primarily invoked as subagents** by Tier 1 roles (or the main session) rather than started manually as standalone top-level sessions. |
-| **Tier 2 Sub-Roles** | `analyst-{objective,measure,fit-check}`, `ml-{tune,fit,evaluate}`, `builder-{rust,python,ts-js}` | Activated deterministically by stage/write-set routing (`microlab` / `microfactory` / `comms`) or selected via `jev-route` on ad-hoc prompts. |
+| **Builder Sub-Roles & Overlays** | Tier 1 Set B+: `builder-{model,core,edge,verify}`; Tier 2 Overlays: `builder-{rust,python,ts-js}` | Set B+ seats selected via `jev-route` / panel dispatch; Tier 2 language overlays injected deterministically by write-set extension (`subroles/builder/ROUTING.md`), guarded cast-wide by Tier 0 `lints/builder/`. |
+| **Tier 2 Research Sub-Roles** | `analyst-{objective,measure,fit-check}`, `ml-{tune,fit,evaluate}` | Activated deterministically by stage routing (`microlab` / `comms`) or selected via `jev-route` on ad-hoc prompts. |
 
 **Important boundary — routers recommend, they do not self-spawn:**
 * **`microlab` (`lab next <study> --json`)** starts **no** agents on its own. It reads the hashed files on disk and deterministically names *which* Tier 1 role, Tier 2 sub-roles, team mode, and count `n` belong to the current stage so you, a post-grill hook, or `comms` invoke the right roster without guessing.

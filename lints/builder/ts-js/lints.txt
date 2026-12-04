@@ -1,0 +1,82 @@
+# TS/JS builder sub-role, Tier 0: the rule list the hook enforces.
+# One rule per line: NAME  # the habit it stops  (source). Source is "eslint" (core), "ts-eslint" or "functional".
+# eslint.config.mjs selects exactly these 50 rules. Each one was run and fired on a bad sample.
+# Versions run: eslint 10.16.0, typescript-eslint 8.74.0, eslint-plugin-functional 10.0.1, typescript 6.0.3.
+# Habits come from research/s3-typescript.md and s4-javascript.md; the functional set from the builder's functional-style ruling.
+# Rules marked (typed) use type information: the hook gives ESLint a default project, or the repo's tsconfig when one covers the file.
+# Option 1 universal zero suppressions: eslint-disable comments are ignored by --no-inline-config; stop and report on conflict.
+
+# type escapes
+@typescript-eslint/no-explicit-any            # any as the default when unsure (ts-eslint)
+@typescript-eslint/ban-ts-comment             # @ts-ignore, @ts-expect-error, @ts-nocheck to silence a type error (ts-eslint)
+@typescript-eslint/no-non-null-assertion      # x! instead of handling undefined (ts-eslint)
+@typescript-eslint/consistent-type-assertions # any "as T" or <T>x cast; "as const" stays allowed (ts-eslint, assertionStyle never)
+@typescript-eslint/no-unsafe-type-assertion   # cast that narrows, as in "as unknown as T" (ts-eslint, typed)
+@typescript-eslint/no-unnecessary-type-assertion # cast that changes nothing (ts-eslint, typed)
+@typescript-eslint/no-unsafe-assignment       # an any value flowing into a typed binding (ts-eslint, typed)
+@typescript-eslint/no-unsafe-argument         # an any value passed to a typed parameter (ts-eslint, typed)
+@typescript-eslint/no-unsafe-return           # an any value returned from a typed function (ts-eslint, typed)
+@typescript-eslint/no-unnecessary-condition   # ?. and ?? on values that cannot be nullish (ts-eslint, typed)
+@typescript-eslint/no-useless-default-assignment # a default value that can never apply (ts-eslint, typed)
+@typescript-eslint/no-unsafe-function-type    # the Function type (ts-eslint)
+@typescript-eslint/no-namespace               # TS namespaces (ts-eslint)
+@typescript-eslint/explicit-module-boundary-types # exports with missing or any types (ts-eslint)
+@typescript-eslint/explicit-function-return-type  # named functions with missing return types, stopping { ok: true } widening (ts-eslint, allowExpressions: true)
+
+# swallowed errors, errors as values
+no-empty                                      # empty catch block, allowEmptyCatch false (eslint)
+no-useless-catch                              # catch that only rethrows (eslint)
+preserve-caught-error                         # new error thrown from catch without cause (eslint)
+@typescript-eslint/only-throw-error           # throwing a string or non-Error (ts-eslint, typed)
+@typescript-eslint/use-unknown-in-catch-callback-variable # .catch((e) => ...) with e typed any (ts-eslint, typed)
+functional/no-throw-statements                # throw; return a Result value instead (functional, typed)
+functional/no-promise-reject                  # Promise.reject; resolve an error value instead (functional)
+
+# promises
+@typescript-eslint/no-floating-promises       # promise started and dropped (ts-eslint, typed)
+@typescript-eslint/no-misused-promises        # async callback where a sync one is expected, promise in a condition (ts-eslint, typed)
+@typescript-eslint/await-thenable             # await on a non-promise (ts-eslint, typed)
+@typescript-eslint/require-await              # async function with no await (ts-eslint, typed)
+@typescript-eslint/return-await               # missing return await inside try so catch sees rejections (ts-eslint, typed, in-try-catch)
+no-async-promise-executor                     # new Promise(async ...) (eslint)
+no-promise-executor-return                    # value returned from a promise executor (eslint)
+
+# debug leftovers and dead code
+no-console                                    # console.log left in (eslint)
+no-debugger                                   # debugger left in (eslint)
+no-alert                                      # alert, confirm, prompt (eslint)
+@typescript-eslint/no-unused-vars             # unused variable or import left from an abandoned attempt (ts-eslint)
+no-warning-comments                           # TODO, FIXME, XXX, HACK left in (eslint)
+
+# size and complexity
+complexity                                    # cyclomatic complexity over 8 (eslint)
+max-depth                                     # blocks nested over 3 deep (eslint)
+max-params                                    # more than 4 parameters (eslint)
+max-statements                                # more than 30 statements in a function (eslint)
+max-nested-callbacks                          # callbacks nested over 3 deep (eslint)
+no-nested-ternary                             # a ? b : c ? d : e (eslint)
+
+# no mutation, no hidden state
+no-var                                        # var (eslint)
+prefer-const                                  # let that is never reassigned (eslint)
+no-param-reassign                             # parameter rebound, or its property assigned, props true (eslint)
+functional/no-let                             # any let; build values with const (functional)
+functional/no-loop-statements                 # for, while, do; use map, filter, reduce (functional)
+functional/immutable-data                     # .push, index or property assignment on existing data (functional, typed)
+functional/prefer-immutable-types             # parameters not readonly, at least ReadonlyShallow (functional, typed)
+functional/no-this-expressions                # this (functional)
+functional/no-classes                         # class declarations (functional)
+functional/no-class-inheritance               # extends (functional)
+
+# structure
+no-restricted-syntax                          # enum, export *, default export; three selectors (eslint)
+eqeqeq                                        # == and != (eslint)
+
+# left off on purpose
+#   functional/no-try-statements   bans every try, including the one around JSON.parse; the hook has no way to grant that edge case
+#   functional/no-return-void, no-expression-statements   ban IO and effect code at the edges
+#   functional/type-declaration-immutability   default config flagged every plain type alias
+#   no-unsafe-call, no-unsafe-member-access   noise when a dependency is not installed and its types resolve to any
+#   strict-boolean-expressions, prefer-readonly-parameter-types   not tried; prefer-immutable-types covers readonly
+#   no-barrel-files, import-x/no-default-export, unicorn/*   extra plugins; export * and default export are covered by no-restricted-syntax
+#   oxlint   not used: no flag to ignore inline disable comments in 1.96.0, and its JS plugins crash on functional's typed rules

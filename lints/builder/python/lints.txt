@@ -1,0 +1,61 @@
+# Python builder sub-role, Tier 0: the rule list the hook enforces.
+# One rule per line: CODE  # the habit it stops  (source). Source is "ruff" or "custom".
+# ruff.toml selects exactly the ruff lines. Checked on ruff 0.15.15. Preview-only rules are marked.
+# Option 1 universal zero suppressions: # noqa is ignored by --ignore-noqa; stop and report on conflict.
+
+# swallowed and blind errors
+BLE001   # except Exception catches everything (ruff)
+E722     # bare except (ruff)
+S110     # try/except/pass swallows the error (ruff)
+S112     # try/except/continue swallows the error (ruff)
+TRY203   # try/except that only re-raises (ruff)
+TRY400   # logging.error in except drops the traceback (ruff)
+B904     # raise inside except without "from" loses the cause (ruff)
+
+# type escapes
+ANN401   # Any in a signature (ruff)
+PGH003   # blanket "type: ignore" (ruff)
+
+# debug leftovers and dead code
+T100     # breakpoint or debugger left in (ruff)
+T201     # print left in (ruff)
+T203     # pprint left in (ruff)
+ERA001   # commented-out code (ruff)
+
+# size and complexity
+PLR0911  # too many return statements, max 4 (ruff)
+PLR0912  # too many branches, max 8 (ruff)
+PLR0913  # too many arguments, max 5 (ruff)
+PLR0915  # too many statements, max 30 (ruff)
+PLR0917  # too many positional arguments, max 3 (ruff, preview-only)
+C901     # cyclomatic complexity over 8 (ruff)
+PLR1702  # blocks nested over 3 deep (ruff, preview-only)
+
+# no hidden mutable state
+B006     # mutable default argument (ruff)
+B008     # function call in a default argument (ruff)
+B023     # function/lambda definition binds loop variable late (ruff)
+RUF008   # mutable default in a dataclass field (ruff)
+RUF009   # function call as a dataclass default (ruff)
+RUF012   # mutable class attribute default (ruff)
+PLW0602  # global name declared but never assigned (ruff)
+PLW0603  # global statement (ruff)
+
+# no mutation
+PLW2901  # loop variable overwritten (ruff)
+PLR1704  # argument name rebound by a local (ruff)
+B909     # loop iterable mutated inside the loop (ruff, preview-only)
+
+# structure
+PLC0415  # import inside a function (ruff)
+ARG001   # unused function argument added "for later" (ruff)
+
+# custom, stdlib ast inside python-lint-hook.py
+CUSTOM-FROZEN  # @dataclass without frozen=True (custom)
+CUSTOM-PROBE   # hasattr(), or getattr() with a default, probing for shape (custom)
+CUSTOM-MUTARG  # argument mutated: .append/.update/etc. or item/attribute assignment on a parameter never rebound in the function (custom)
+
+# left off on purpose
+#   SIM401         rewrites to dict.get(k, default), the fallback habit
+#   D100-D103      demand docstrings, which breeds echo docstrings
+#   RUF100, PGH004 the hook runs ruff with --ignore-noqa, so noqa comments do nothing and these have no job
