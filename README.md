@@ -1,6 +1,6 @@
 # roles-core
 
-Modular agent roles, epistemic sub-roles, progressive-disclosure skill trees, and two-tier routing (deterministic code + Jev ad-hoc classification) for Claude Code and Google Antigravity.
+Modular agent roles, epistemic sub-roles, progressive-disclosure skill trees, and two-tier routing (deterministic code + Jev ad-hoc classification) for **Claude Code**, **Google Antigravity**, and **OpenAI (Codex CLI, ChatGPT & Agents SDK)**.
 
 Roles stay small in context by loading specialized `SKILL.md` procedures **on demand by path** rather than stuffing every methodology into every prompt. Core roles cross-delegate with bounded spawn caps and unbiased handoffs.
 
@@ -157,6 +157,23 @@ scout
 
 ---
 
+## Invocation Model: Tier 1 Roles, Helper Seats & Routers
+
+Understanding **who invokes what** keeps roles predictable across every runtime:
+
+| Layer | Seats | How It Is Invoked |
+|---|---|---|
+| **Tier 1 Primary Roles** | `experimenter`, `analyst`, `ml`, `builder`, `reviewer`, `engineer` | **Invoked manually by you** — via CLI flag (`claude --agent experimenter`, `claude --agent analyst`), by asking your main session to invoke the role, or at fixed **`microfactory`** pipeline points (`builder` / `reviewer`). |
+| **Helper Seats** | `scout`, `recon`, `verify`, `finder` | Follow the exact same role/skill principles as Tier 1, but are **primarily invoked as subagents** by Tier 1 roles (or the main session) rather than started manually as standalone top-level sessions. |
+| **Tier 2 Sub-Roles** | `analyst-{objective,measure,fit-check}`, `ml-{tune,fit,evaluate}`, `builder-{rust,python,ts-js}` | Activated deterministically by stage/write-set routing (`microlab` / `microfactory` / `comms`) or selected via `jev-route` on ad-hoc prompts. |
+
+**Important boundary — routers recommend, they do not self-spawn:**
+* **`microlab` (`lab next <study> --json`)** starts **no** agents on its own. It reads the hashed files on disk and deterministically names *which* Tier 1 role, Tier 2 sub-roles, team mode, and count `n` belong to the current stage so you, a post-grill hook, or `comms` invoke the right roster without guessing.
+* **`microfactory`** (to be built soon) is the outer software orchestrator that launches Tier 1 `builder`, `reviewer`, and `scout` seats at fixed ticket/PR pipeline checkpoints.
+* **`jev-route`** is the **ad-hoc** hook used when you prompt a general main session *without* passing `--agent <role>` or naming the exact sub-role/panel size — it classifies `{ role, subroles[], mode, n, comms_protocol }` in ~200 ms so the main agent knows who to invoke without loading the full catalog into context.
+
+---
+
 ## Auto-Activation & Two-Tier Routing
 
 To avoid stuffing every role and sub-role description into the main agent's context window, routing uses **two layers**:
@@ -215,7 +232,24 @@ python3 ~/.claude/bin/agy-roles-sync.py
 ```
 This generates `~/.gemini/config/plugins/drake-roles/agents/*.md`, mapping Claude Code `Agent` grants directly to Antigravity's `[invoke_subagent, send_message, manage_subagents]`.
 
-### 4. Enable the Jev ad-hoc router
+### 4. Set up for OpenAI (Codex CLI & ChatGPT / Agents SDK)
+* **Codex CLI (`~/.codex/`):**
+  ```bash
+  mkdir -p ~/.codex/skills ~/.codex/roles
+  cp AGENTS.md ~/.codex/AGENTS.md
+  cp -R roles/* ~/.codex/roles/
+  # Codex discovers SKILL.md folders directly under ~/.codex/skills/:
+  for d in roles/*/skills/*; do
+    [ -f "$d/SKILL.md" ] && cp -R "$d" ~/.codex/skills/
+  done
+  ```
+  Invoke any Tier 1 role manually by prepending its `.md` file to a `codex` / `codex exec` session (or keeping it in your workspace `AGENTS.md`), and let Codex call `~/.claude/bin/jev-route "<request>"` or `lab next <study> --json` from its shell tool before spawning sub-tasks.
+* **ChatGPT (Custom GPTs / Projects) & OpenAI Agents SDK:**
+  * Paste a Tier 1 role `.md` (or Tier 2 sub-role `.md` + its parent `.md`) directly as the Custom GPT / Project / `Agent(instructions=...)` system prompt.
+  * Attach **only** the `SKILL.md` files listed in that role's tree above (never upload every skill across all roles — that defeats anti-context-bloat).
+  * In the OpenAI Agents SDK, expose `bin/jev-route.py` as a lightweight triage tool on your top-level orchestrator `Agent` so ad-hoc requests return `{ role, subroles[], mode, n, comms_protocol }` before handing off to specialized `Agent` instances or running 3 blind parallel workers into a synthesizer `Agent`.
+
+### 5. Enable the Jev ad-hoc router
 ```bash
 cp bin/jev-route.py bin/jev-route ~/.claude/bin/
 chmod +x ~/.claude/bin/jev-route.py ~/.claude/bin/jev-route
@@ -225,7 +259,7 @@ TYPESAFE_API_KEY=... python3 ~/.claude/bin/jev-route.py "Run 3 experimenters to 
 ```
 Without `TYPESAFE_API_KEY` (or on >5 s timeout), `jev-route.py` returns a deterministic local fallback (`"source": "fallback"`) without failing.
 
-### 5. Run the test suite
+### 6. Run the test suite
 ```bash
 ./ci.sh
 ```
