@@ -1,0 +1,6 @@
+interface:
+  display_name: "How"
+  short_description: "Walk through how a part of the codebase works"
+
+policy:
+  allow_implicit_invocation: false

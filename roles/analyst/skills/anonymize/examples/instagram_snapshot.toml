@@ -1,0 +1,46 @@
+# Instagram business-discovery snapshots, one JSON record per line.
+# Record: {fetched_at, username, http_status,
+#          data:{id, username, name, biography, website, followers_count,
+#                follows_count, media_count,
+#                media:{data:[{id, caption, media_type, media_product_type,
+#                              media_url, thumbnail_url, permalink, timestamp,
+#                              like_count, comments_count, view_count}], paging}},
+#          error, usage}
+# A dotted rule matches list items too: data.media.data.caption covers every post.
+
+namespace = "instagram_snapshot"
+format = "jsonl"
+# The key sits outside every synced folder, git tree and ~/.claude.
+# --key or ANON_KEY_FILE overrides this line.
+key_file = "~/anon/keys/growth-signal.csv"
+unlisted = "fail"
+tz = "America/Chicago"
+
+[fields]
+fetched_at = { treat = "coarsen", to = "date" }
+username = { treat = "id", type = "acct", normalize = "handle" }
+http_status = { treat = "keep" }
+error = { treat = "redact" }
+usage = { treat = "drop" }                       # API headers can carry account IDs
+
+"data.id" = { treat = "id", type = "igid" }
+"data.username" = { treat = "id", type = "acct", normalize = "handle" }
+"data.name" = { treat = "drop" }                 # display name; the username ID carries identity
+"data.biography" = { treat = "redact" }
+"data.website" = { treat = "redact" }
+"data.followers_count" = { treat = "coarsen", to = "bins", edges = [1000, 2500, 5000, 10000, 25000, 50000, 100000] }
+"data.follows_count" = { treat = "coarsen", to = "bins", edges = [100, 500, 1000, 2500, 5000] }
+"data.media_count" = { treat = "coarsen", to = "sig", digits = 2 }
+"data.media.paging" = { treat = "drop" }         # cursors encode IDs
+
+"data.media.data.id" = { treat = "id", type = "post" }
+"data.media.data.caption" = { treat = "redact" }
+"data.media.data.media_type" = { treat = "keep" }
+"data.media.data.media_product_type" = { treat = "keep" }
+"data.media.data.media_url" = { treat = "drop" } # signed CDN link to the frame
+"data.media.data.thumbnail_url" = { treat = "drop" }
+"data.media.data.permalink" = { treat = "drop" } # opens the post and the account
+"data.media.data.timestamp" = { treat = "coarsen", to = "date" }
+"data.media.data.like_count" = { treat = "coarsen", to = "sig", digits = 2 }
+"data.media.data.comments_count" = { treat = "coarsen", to = "sig", digits = 2 }
+"data.media.data.view_count" = { treat = "coarsen", to = "sig", digits = 2 }

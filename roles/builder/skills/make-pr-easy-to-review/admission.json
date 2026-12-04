@@ -1,0 +1,8 @@
+{
+ "kind": "skill",
+ "replaces": "Nothing local: pocock-code-review reviews a PR; nothing prepares one for a cold reviewer (panel 2026-09-03, S2 SEAT-MEASURED). Base is pstack-claude 273d217 plugins/pstack/skills/make-pr-easy-to-review (cursor-team-kit lineage), unedited body. Model-invoked since 2026-09-03 (Drake: always on, the wave tail with implement and deslop); guidance mode only in a wave.",
+ "pays_with": "One description line per session (about 70 tokens). Owed: nothing deleted. History rewrite stays behind Drake's typed line, so it adds no new write path.",
+ "positive_control": "Hand replay. Positive: a PR whose description predates its last three commits must get a TL;DR matching the current diff and a core-versus-generated file split. Negative: rewriting history must print ORIGINAL_TREE equal to the post-rewrite tree or refuse to push.",
+ "kill_condition": "Retire if ~/.claude/state/skill-usage.jsonl holds zero rows naming this skill by kill_by. Enumerator: grep -c '\"skill\": \"make-pr-easy-to-review\"' ~/.claude/state/skill-usage.jsonl (hooks/skill-usage-capture.sh writes one row per Skill invocation or SKILL.md read); a missing file is a failure to inspect, not a pass.",
+ "kill_by": "2026-10-14"
+}

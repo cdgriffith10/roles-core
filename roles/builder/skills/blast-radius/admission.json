@@ -1,0 +1,8 @@
+{
+ "kind": "skill",
+ "replaces": "Nothing local: agents/verify.md re-derives claims but does no impact analysis beyond the diff (skill-libraries panel 2026-09-03, S1 GROUNDED). Base is pstack-claude 273d217 plugins/pstack/skills/blast-radius. Model-invoked so the wave verify seat can reach it unprompted. Adds no gate or hook.",
+ "pays_with": "Inside the file: deleted the how/why companion sentence and three pointers (why step 2, arena, unslop) to skills not installed here, replaced by gh commands, ROLES.md, and stop-slop. Context load: one description line (about 75 tokens per session). Owed: Fleet/skills holds no counterpart, nothing to delete.",
+ "positive_control": "Hand replay. Positive: a diff to hooks/lib/repo_unit.sh must name at least one caller outside the diff (enumerator: grep -rl repo_unit.sh ~/.claude/hooks | wc -l, expected above 1) and one safety fact taken to step 4 by running the caller. Negative: Fleet commit bafe384 (dashboards only) yields zero risks and the fact 'no code path reads dashboards/'.",
+ "kill_condition": "Retire if ~/.claude/state/skill-usage.jsonl holds zero rows naming this skill by kill_by. Enumerator: grep -c '\"skill\": \"blast-radius\"' ~/.claude/state/skill-usage.jsonl (hooks/skill-usage-capture.sh writes one row per Skill invocation or SKILL.md read); a missing file is a failure to inspect, not a pass. Also retire if two consecutive waves ran a verify seat over a shared-library or hook slice with no blast-radius row in that window; enumerator: wave records under ~/code/pathway/data with outcome LANDED, count printed.",
+ "kill_by": "2026-10-14"
+}

@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""Ad-hoc role, sub-role, and team router backed by TypeSafe's Jev classifier.
+
+Usage:
+    withkeys models -- ~/.claude/bin/jev-route.py "<request>" [--n N] [--timeout 5]
+    ~/.claude/bin/jev-route "<request>" [--n N]
+    ~/.claude/bin/jev-route.py --table
+
+Returns strict JSON:
+    {
+      "source": "jev" | "fallback",
+      "model": "jev-1.14.0",
+      "latency_ms": 180,
+      "role": "analyst",
+      "subroles": ["analyst-objective", "analyst-measure", "analyst-fit-check"],
+      "mode": "heterogeneous",
+      "n": 3,
+      "comms_protocol": "blind-commit-then-1-round-comms",
+      "reason": ""
+    }
+
+Keeps role/sub-role catalogs out of the calling agent's context window. When Jev
+is unreachable, unconfigured, or exceeds timeout_s (default 5s per microlab SPEC 7),
+falls back deterministically without failing.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+
+DEFAULT_URL = "https://api.typesafe.ai/v1/systemone"
+DEFAULT_MODEL = "jev-1.14.0"
+DEFAULT_TIMEOUT_S = 5.0
+KEY_ENV = "TYPESAFE_API_KEY"
+
+SECRET_TOKEN_RX = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b"
+)
+
+ROLE_CRITERIA = {
+    "analyst": "Data analysis, statistical inference (IID, MoM, MLE, CIs), probability modeling, causal inference, regression, forecasting, queuing/simulation, or defining study loss/objective formulas.",
+    "ml": "Training, tuning, evaluating, or diagnosing a predictive ML model that must generalize to future data (tabular, pretrained/LoRA, conformal intervals, shift).",
+    "experimenter": "Designing, sizing, running, or reading out a randomized experiment, A/B test, prompt/model trial, or microlab compare/estimate study with a null arm.",
+    "builder": "Implementing a GitHub ticket, writing code and tests, or refactoring in a repository worktree (Rust, Python, TypeScript/JavaScript).",
+    "reviewer": "Reviewing a PR/diff/repo for defects, opening and queueing a PR, or running a session retrospective without editing code.",
+    "engineer": "Simplifying, deleting unnecessary steps, or cutting cycle time from a spec, workflow, role file, or process.",
+    "scout": "Read-only sizing of tickets before a build wave: tier, write_set, verify_command, and missed dependency edges.",
+    "recon": "Fast read-only broad codebase or file sweep returning grounded counts, paths, and conclusions.",
+    "verify": "Adversarial re-derivation of a claim, measurement, PR, or worker report from scratch ignoring producer evidence.",
+    "none": "None of the specialized roles fit; handle directly in the main session.",
+}
+
+SUBROLE_CRITERIA = {
+    "analyst-objective": "Write the study score/loss formula, symbol table, and sizing formula before reading data.",
+    "analyst-measure": "Estimate a world quantity (noise s2/w2, base rate, label error, cost ratio) with an interval.",
+    "analyst-fit-check": "Test whether a proposed model/loss form fits the data using a pre-registered failure check.",
+    "ml-tune": "Choose a grid of settings, indifference margin, and tie rule against a frozen loss.",
+    "ml-fit": "Train a predictive model (linear -> trees -> neural/pretrained) on the explore/train split only.",
+    "ml-evaluate": "Own held-out splits, leak checks, calibration/intervals, and scoring a model it did not train.",
+    "builder-rust": "Build or refactor Rust code with clippy/cargo checks.",
+    "builder-python": "Build or refactor Python code with ruff/pytest checks.",
+    "builder-ts-js": "Build or refactor TypeScript or JavaScript code.",
+    "none": "Use the top-level role directly without a narrower sub-role.",
+}
+
+MODE_CRITERIA = {
+    "single": "One focused specialist is sufficient; no multi-agent panel or parallel synthesis is needed.",
+    "homogeneous": "Run N identical independent blind agents on the SAME prompt then synthesize (Parallel Synthesis) for high-variance single-objective judgment, PR defect hunting, or spec auditing.",
+    "heterogeneous": "Run N DIFFERENT complementary roles/sub-roles on orthogonal slices or epistemic duties (e.g., objective + measure + fit-check, or analyst + ml + experimenter, or proponent + verify).",
+}
+
+TEAM_SIZE_CRITERIA = {
+    "1": "Single agent (routine or focused task).",
+    "2": "Two agents (e.g., analyst + experimenter handoff, or builder + adversarial verifier).",
+    "3": "Three agents (standard Parallel Synthesis panel or 3-part epistemic split).",
+}
+
+HETEROGENEOUS_SETS = {
+    "analyst": ["analyst-objective", "analyst-measure", "analyst-fit-check"],
+    "ml": ["ml-tune", "ml-fit", "ml-evaluate"],
+    "experimenter": ["experimenter", "analyst", "ml"],
+    "builder": ["builder", "scout", "verify"],
+    "reviewer": ["reviewer", "verify", "recon"],
+    "engineer": ["engineer", "analyst", "verify"],
+}
+
+QUESTIONS = {
+    "role": {
+        "type": "choice",
+        "instructions": "Pick the primary top-level agent role for this request.",
+        "criteria": ROLE_CRITERIA,
+    },
+    "subrole": {
+        "type": "choice",
+        "instructions": "Pick the narrowest specialist sub-role if one clearly fits, else none.",
+        "criteria": SUBROLE_CRITERIA,
+    },
+    "mode": {
+        "type": "choice",
+        "instructions": "Choose single, homogeneous (N identical blind agents + synthesizer), or heterogeneous (distinct complementary sub-roles).",
+        "criteria": MODE_CRITERIA,
+    },
+    "team_size": {
+        "type": "choice",
+        "instructions": "Pick the team size (1, 2, or 3). Use 1 unless the request asks for a panel/team or clearly benefits from parallel synthesis or epistemic separation.",
+        "criteria": TEAM_SIZE_CRITERIA,
+    },
+}
+
+
+def has_secret(text: str) -> bool:
+    return bool(SECRET_TOKEN_RX.search(text or ""))
+
+
+def post_jev(url: str, key: str, body: dict, timeout_s: float) -> tuple[int, str]:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": "drake-jev-route/1.0",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return resp.status, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+
+
+def fallback_route(request_text: str, explicit_n: int | None = None, reason: str = "") -> dict:
+    low = request_text.lower()
+    if any(w in low for w in ("a/b", "experiment", "null arm", "microlab", "study.toml", "power", "verdict")):
+        role = "experimenter"
+    elif any(w in low for w in ("train", "fine-tune", "lora", "xgboost", "classifier", "conformal", "generalization", "hyperparameter", "grid")):
+        role = "ml"
+    elif any(w in low for w in ("iid", "mle", "method of moments", "regression", "causal", "probability", "gaussian", "distribution", "statistic", "dataset", "loss formula", "noise")):
+        role = "analyst"
+    elif any(w in low for w in ("review pr", "code review", "defect", "queue pr")):
+        role = "reviewer"
+    elif any(w in low for w in ("simplify", "cut steps", "reduce", "cycle time")):
+        role = "engineer"
+    elif any(w in low for w in ("size tickets", "write_set", "tier")):
+        role = "scout"
+    elif any(w in low for w in ("verify", "re-derive", "adversarial", "attack the claim")):
+        role = "verify"
+    elif any(w in low for w in ("sweep", "grep", "count files", "recon")):
+        role = "recon"
+    elif any(w in low for w in ("ticket", "implement", "build", "refactor", "rust", "python", "typescript")):
+        role = "builder"
+    else:
+        role = "none"
+
+    subrole = "none"
+    if role == "analyst":
+        if any(w in low for w in ("loss", "objective", "formula", "scoring")):
+            subrole = "analyst-objective"
+        elif any(w in low for w in ("fit check", "residual", "misspecified", "does not fit")):
+            subrole = "analyst-fit-check"
+        elif any(w in low for w in ("measure", "estimate", "noise", "base rate", "mle", "mom")):
+            subrole = "analyst-measure"
+    elif role == "ml":
+        if any(w in low for w in ("grid", "tune", "threshold", "hyperparameter")):
+            subrole = "ml-tune"
+        elif any(w in low for w in ("evaluate", "held-out", "leak", "calibration", "conformal")):
+            subrole = "ml-evaluate"
+        elif any(w in low for w in ("train", "fit", "lora")):
+            subrole = "ml-fit"
+    elif role == "builder":
+        if "rust" in low or ".rs" in low:
+            subrole = "builder-rust"
+        elif "python" in low or ".py" in low:
+            subrole = "builder-python"
+        elif any(w in low for w in ("typescript", "javascript", ".ts", ".js")):
+            subrole = "builder-ts-js"
+
+    asks_panel = bool(re.search(r"\b(panel|team|swarm|synthesis|comms|groupchat|3\s+|three\s+)\b", low))
+    asks_diff = any(w in low for w in ("different", "heterogeneous", "split", "objective and measure", "analyst and ml", "pipeline"))
+    if explicit_n is not None and explicit_n > 1:
+        n = explicit_n
+        mode = "heterogeneous" if asks_diff else "homogeneous"
+    elif asks_panel:
+        n = 3
+        mode = "heterogeneous" if asks_diff else "homogeneous"
+    else:
+        n = 1
+        mode = "single"
+
+    return build_output(
+        source="fallback",
+        model=DEFAULT_MODEL,
+        latency_ms=0,
+        role=role,
+        subrole=subrole,
+        mode=mode,
+        n=n,
+        reason=reason,
+    )
+
+
+def build_output(
+    *,
+    source: str,
+    model: str,
+    latency_ms: int,
+    role: str,
+    subrole: str,
+    mode: str,
+    n: int,
+    reason: str = "",
+) -> dict:
+    if n <= 1:
+        mode = "single"
+        subroles = [subrole] if subrole != "none" else ([role] if role != "none" else [])
+        comms_protocol = "direct"
+    elif mode == "heterogeneous":
+        pool = list(HETEROGENEOUS_SETS.get(role, [role, "recon", "verify"]))
+        if subrole != "none" and subrole not in pool:
+            pool.insert(0, subrole)
+        subroles = pool[:n]
+        comms_protocol = "blind-commit-then-1-round-comms"
+    else:
+        mode = "homogeneous"
+        unit = subrole if subrole != "none" else role
+        subroles = [unit] if unit != "none" else []
+        comms_protocol = "blind-parallel-then-synthesize"
+
+    return {
+        "source": source,
+        "model": model,
+        "latency_ms": latency_ms,
+        "role": role,
+        "subroles": subroles,
+        "mode": mode,
+        "n": n,
+        "comms_protocol": comms_protocol,
+        "reason": reason,
+    }
+
+
+def route_request(
+    request_text: str,
+    *,
+    explicit_n: int | None = None,
+    url: str = DEFAULT_URL,
+    model: str = DEFAULT_MODEL,
+    timeout_s: float = DEFAULT_TIMEOUT_S,
+    post=post_jev,
+    api_key: str | None = None,
+) -> dict:
+    if has_secret(request_text):
+        return fallback_route(request_text, explicit_n, reason="secret_withheld")
+    key = api_key if api_key is not None else os.environ.get(KEY_ENV, "")
+    if not key:
+        return fallback_route(request_text, explicit_n, reason="not_configured")
+
+    body = {
+        "state": request_text,
+        "model": model,
+        "questions": QUESTIONS,
+    }
+    t0 = time.monotonic()
+    try:
+        status, raw = post(url, key, body, timeout_s)
+    except Exception as exc:  # noqa: BLE001
+        return fallback_route(request_text, explicit_n, reason=f"call_failed:{type(exc).__name__}")
+    latency_ms = int((time.monotonic() - t0) * 1000)
+
+    if status != 200:
+        return fallback_route(request_text, explicit_n, reason=f"http_{status}")
+    try:
+        payload = json.loads(raw)
+        answers = payload["answers"]
+        role = answers["role"]["choice"]
+        subrole = answers["subrole"]["choice"]
+        mode = answers["mode"]["choice"]
+        size_choice = answers["team_size"]["choice"]
+        if role not in ROLE_CRITERIA or subrole not in SUBROLE_CRITERIA or mode not in MODE_CRITERIA or size_choice not in TEAM_SIZE_CRITERIA:
+            raise ValueError("unknown choice in Jev reply")
+        n = explicit_n if explicit_n is not None else int(size_choice)
+    except (ValueError, KeyError, TypeError) as exc:
+        return fallback_route(request_text, explicit_n, reason=f"bad_reply:{type(exc).__name__}")
+
+    return build_output(
+        source="jev",
+        model=payload.get("model") or model,
+        latency_ms=latency_ms,
+        role=role,
+        subrole=subrole,
+        mode=mode,
+        n=n,
+        reason="",
+    )
+
+
+def print_table() -> None:
+    print("Roles:")
+    for k, v in ROLE_CRITERIA.items():
+        print(f"  - {k}: {v}")
+    print("\nSub-roles:")
+    for k, v in SUBROLE_CRITERIA.items():
+        print(f"  - {k}: {v}")
+    print("\nModes:")
+    for k, v in MODE_CRITERIA.items():
+        print(f"  - {k}: {v}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Route an ad-hoc prompt to role/sub-roles/mode/n via Jev.")
+    parser.add_argument("request", nargs="?", help="Plain-English request to route.")
+    parser.add_argument("--n", type=int, default=None, help="Explicit team size override.")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Jev HTTP timeout in seconds.")
+    parser.add_argument("--url", default=os.environ.get("JEV_URL", DEFAULT_URL))
+    parser.add_argument("--model", default=os.environ.get("JEV_MODEL", DEFAULT_MODEL))
+    parser.add_argument("--table", action="store_true", help="Print the routing catalog without calling Jev.")
+    args = parser.parse_args(argv)
+
+    if args.table:
+        print_table()
+        return 0
+    if not args.request:
+        parser.error("provide a request string or --table")
+    result = route_request(
+        args.request,
+        explicit_n=args.n,
+        url=args.url,
+        model=args.model,
+        timeout_s=args.timeout,
+    )
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

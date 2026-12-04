@@ -1,0 +1,8 @@
+{
+ "kind": "skill",
+ "replaces": "Nothing local: stop-slop is a prose ban list; nothing strips code slop (panel 2026-09-03, S1 GROUNDED). Base is pstack-claude 273d217 plugins/pstack/skills/deslop (cursor-team-kit lineage), unedited. Model-invoked since 2026-09-03 (Drake: always on, the wave tail with implement and make-pr-easy-to-review).",
+ "pays_with": "One description line per session (about 40 tokens), 25-line file. Owed: nothing deleted; the nearest overlap is pocock-code-review's smell baseline, which reviews and does not edit, so both stay.",
+ "positive_control": "Hand replay. Positive: a branch adding a try/except around a trusted local read plus an 'as any' cast must yield two removals and unchanged behaviour (the test suite green before and after). Negative: a clean diff yields the 1-3 sentence summary and no edit.",
+ "kill_condition": "Retire if ~/.claude/state/skill-usage.jsonl holds zero rows naming this skill by kill_by. Enumerator: grep -c '\"skill\": \"deslop\"' ~/.claude/state/skill-usage.jsonl (hooks/skill-usage-capture.sh writes one row per Skill invocation or SKILL.md read); a missing file is a failure to inspect, not a pass.",
+ "kill_by": "2026-10-14"
+}

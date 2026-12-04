@@ -1,0 +1,39 @@
+# Point-of-sale order export, one order per row.
+# The k check asks: does every (month, 3-digit ZIP) group hold at least k
+# distinct customers? If not, coarsen further or pool more shops.
+
+namespace = "pos_orders"
+format = "csv"
+key_file = "~/anon/keys/growth-signal.csv"
+unlisted = "fail"
+csv_skip_prefix = "#"
+tz = "America/Chicago"
+k = 5
+k_entity = "customer_email"          # holds cust_ IDs after the id treatment
+quasi_identifiers = ["created_at", "postal_code"]
+
+# Competitor names kept beside the key, one per row: name,aliases
+# entity_lists = [{ file = "competitors.csv", type = "comp", name_column = "name", alias_column = "aliases" }]
+
+[fields]
+order_id = { treat = "id", type = "order" }
+created_at = { treat = "coarsen", to = "month" }
+customer_name = { treat = "drop" }
+customer_email = { treat = "id", type = "cust", normalize = "email" }
+customer_phone = { treat = "drop" }
+billing_address = { treat = "drop" }
+postal_code = { treat = "coarsen", to = "prefix", n = 3 }
+location = { treat = "redact" }      # store names often carry the business name
+item = { treat = "redact" }          # signature products name the shop
+quantity = { treat = "keep" }
+gross_sales = { treat = "keep" }
+discount = { treat = "keep" }
+tip = { treat = "keep" }
+staff = { treat = "id", type = "staff", normalize = "text" }
+notes = { treat = "redact" }
+
+# An aggregate table (item by week with an order count) uses small_cells instead:
+# [small_cells]
+# count = "orders"
+# measures = ["orders", "revenue"]   # list the count itself to hide it too
+# k = 5

@@ -1,0 +1,6 @@
+interface:
+  display_name: "SF code review"
+  short_description: "Review changes since a ref against standards and spec"
+
+policy:
+  allow_implicit_invocation: false
