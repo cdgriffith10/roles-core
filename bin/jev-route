@@ -1,3 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
-exec "$HOME/.claude/bin/withkeys" models -- python3 "$HOME/.claude/bin/jev-route.py" "$@"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$HOME/.claude/bin/withkeys" models -- python3 "$SCRIPT_DIR/jev-route.py" "$@"

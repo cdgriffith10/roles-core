@@ -1,59 +1,28 @@
-# When to Mock
+# When to Mock (Functional Core / Thin Edge)
 
-Mock at **system boundaries** only:
+**Never mock in the pure core.** Pass values—including timestamps, random seeds, config, and file contents—as plain arguments. If a core test needs a mock, `monkeypatch`, or stubbed clock/RNG, hidden edge coupling has leaked into the core; move the I/O to the edge and pass the value in.
 
-- External APIs (payment, email, etc.)
-- Databases (sometimes - prefer test DB)
-- Time/randomness
-- File system (sometimes)
+## Pure Core + Effect Interpreters vs. Edge Fakes
 
-Don't mock:
+1. **First: return a value or effect ADT that the edge interprets** (preferred).
+   Core functions return plain data or tagged effect descriptions; unit tests assert the returned value directly, and workflow tests run a pure in-memory effect interpreter—zero mocks required.
 
-- Your own classes/modules
-- Internal collaborators
-- Anything you control
+   ```typescript
+   // GOOD: pure core returns an effect value; no mock needed
+   function chargeFor(order: Order): ChargeEffect {
+     return { kind: "charge", amountCents: order.totalCents };
+   }
+   ```
 
-## Designing for Mockability
+2. **Edge adapters only: inject narrow ports for true external services.**
+   Reserve fakes/stubs strictly for edge code crossing external boundaries you do not control (third-party payment/email APIs, external HTTP endpoints). Prefer local stand-ins (in-memory SQLite, temp dirs) over mocks for owned storage.
 
-At system boundaries, design interfaces that are easy to mock:
+   ```typescript
+   // GOOD (edge only): narrow per-operation adapter, no conditional mock routing
+   type PaymentEdge = { readonly charge: (amountCents: number) => Promise<Result<Receipt, PaymentErr>> };
+   ```
 
-**1. Use dependency injection**
-
-Pass external dependencies in rather than creating them internally:
-
-```typescript
-// Easy to mock
-function processPayment(order, paymentClient) {
-  return paymentClient.charge(order.total);
-}
-
-// Hard to mock
-function processPayment(order) {
-  const client = new StripeClient(process.env.STRIPE_KEY);
-  return client.charge(order.total);
-}
-```
-
-**2. Prefer SDK-style interfaces over generic fetchers**
-
-Create specific functions for each external operation instead of one generic function with conditional logic:
-
-```typescript
-// GOOD: Each function is independently mockable
-const api = {
-  getUser: (id) => fetch(`/users/${id}`),
-  getOrders: (userId) => fetch(`/users/${userId}/orders`),
-  createOrder: (data) => fetch('/orders', { method: 'POST', body: data }),
-};
-
-// BAD: Mocking requires conditional logic inside the mock
-const api = {
-  fetch: (endpoint, options) => fetch(endpoint, options),
-};
-```
-
-The SDK approach means:
-- Each mock returns one specific shape
-- No conditional logic in test setup
-- Easier to see which endpoints a test exercises
-- Type safety per endpoint
+## Never Mock
+- Pure core functions or your own internal modules
+- Time or randomness (pass `now` / seeded RNG as arguments)
+- Anything you control in-process

@@ -5,11 +5,11 @@
 **Integration-style**: Test through real interfaces, not mocks of internal parts.
 
 ```typescript
-// GOOD: Tests observable behavior
-test("user can checkout with valid cart", async () => {
+// GOOD: Tests observable behavior (node:test + node:assert/strict)
+test("user can checkout with valid cart", () => {
   const cart = addItem(emptyCart, product);
-  const result = await checkout(cart, paymentMethod);
-  expect(result.status).toBe("confirmed");
+  const result = checkoutPlan(cart, paymentMethod);
+  assert.deepStrictEqual(result, { ok: true, value: { status: "confirmed", chargeCents: 1500 } });
 });
 ```
 
@@ -28,9 +28,9 @@ Characteristics:
 ```typescript
 // BAD: Tests implementation details
 test("checkout calls paymentService.process", async () => {
-  const mockPayment = jest.mock(paymentService);
-  await checkout(cart, payment);
-  expect(mockPayment.process).toHaveBeenCalledWith(cart.total);
+  const spy = createSpy();
+  await checkout(cart, spy);
+  assert.strictEqual(spy.calls.length, 1);
 });
 ```
 
@@ -53,9 +53,10 @@ test("createUser saves to database", async () => {
 
 // GOOD: Verifies through interface
 test("createUser makes user retrievable", async () => {
-  const user = await createUser({ name: "Alice" });
-  const retrieved = await getUser(user.id);
-  expect(retrieved.name).toBe("Alice");
+  const store = createMemoryUserStore();
+  const user = await createUser(store, { name: "Alice" });
+  const retrieved = await getUser(store, user.id);
+  assert.strictEqual(retrieved?.name, "Alice");
 });
 ```
 
@@ -66,11 +67,11 @@ test("createUser makes user retrievable", async () => {
 test("calculateTotal sums line items", () => {
   const items = [{ price: 10 }, { price: 5 }];
   const expected = items.reduce((sum, i) => sum + i.price, 0);
-  expect(calculateTotal(items)).toBe(expected);
+  assert.strictEqual(calculateTotal(items), expected);
 });
 
 // GOOD: Expected value is an independent, known literal
 test("calculateTotal sums line items", () => {
-  expect(calculateTotal([{ price: 10 }, { price: 5 }])).toBe(15);
+  assert.strictEqual(calculateTotal([{ price: 10 }, { price: 5 }]), 15);
 });
 ```

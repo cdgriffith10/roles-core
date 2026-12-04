@@ -18,3 +18,6 @@ When a lint rule and ticket requirements cannot both hold, the builder must **st
 
 ## Future Jev-Router Deny-Remediation Integration
 `rule-notes.tsv` seeds concise `(rule, concept, remediation)` rows for high-frequency Tier 0 denies (`B006`, `B023`, `BLE001`, `CUSTOM-FROZEN`, `CUSTOM-MUTARG`, `clippy::unwrap_used`, `clippy::disallowed_types`, `functional/no-throw-statements`, `@typescript-eslint/return-await`, `@typescript-eslint/no-floating-promises`). Post-edit hooks or a future Jev-router wrapper can join a denied rule ID against `rule-notes.tsv` on exit `2` to attach exact remediation guidance inline without bloating the builder's Tier 1 system prompt.
+
+## Next-Step Tier 0 Consolidation Handoff
+A standalone 187-rule, tool-agnostic linter & anti-bypass catalog (`/Users/christopherdrakegriffith/code/lint-rules-agnostic`, commit `b4bbba6`: `rules.json`, `runner/lint_runner.py` with `FIX:` + `ANTI-BYPASS:` enrichment, `common/suppression_guard.py`, `common/protected_paths_guard.py`, and Claude Code/Antigravity/Codex/git/CI adapters) was handed off on 2026-12-04 to supersede `rule-notes.tsv` and unify Tier 0 enforcement across harnesses after compaction.

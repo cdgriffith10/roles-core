@@ -10,10 +10,9 @@ Check the diff against main and remove AI-generated slop introduced in the branc
 
 ## Focus Areas
 
-- Extra comments that are unnecessary or inconsistent with local style
-- Defensive checks or try/catch blocks that are abnormal for trusted code paths
-- Casts to `any` used only to bypass type issues
-- Deeply nested code that should be simplified with early returns
+- Extra comments that merely echo code or restate identifiers — **keep** mandatory D3 public interface contracts, `builder-model` data-member noun/unit/bound comments, `// SAFETY:` proofs, and non-obvious bug-fix `why` comments
+- Defensive checks or `try`/`catch` blocks inside trusted pure-core code paths — **keep** edge boundary parsers and single-call `try` wrappers around throwing external libraries
+- Unnecessarily nested branching that obscures control flow (while respecting Tier 0 Python `PLR0911` `max-returns = 4` and expression-oriented TS/JS core rules)
 - Other patterns inconsistent with the file and surrounding codebase
 
 ## Guardrails
@@ -22,4 +21,4 @@ Check the diff against main and remove AI-generated slop introduced in the branc
 - Prefer minimal, focused edits over broad rewrites.
 - Keep the final summary concise (1-3 sentences).
 
-Port of pstack-claude 273d217 (cursor-team-kit lineage), unedited body. Model-invoked since 2026-09-03 (Drake: always on with implement and make-pr-easy-to-review); one description line per session.
+Port of pstack-claude 273d217 (cursor-team-kit lineage), adapted for Drake's 3-tier builder stack (Tier 0 linters already block `any`/type escapes). Invoked explicitly by `ticket/SKILL.md` / `writing-good-test-cases`.

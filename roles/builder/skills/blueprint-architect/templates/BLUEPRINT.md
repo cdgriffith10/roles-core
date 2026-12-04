@@ -1,5 +1,5 @@
 # BLUEPRINT — <feature name>
-_Date · requested by · map version/date_
+_Date · requested by · base commit sha_
 
 ## Goal
 <1–2 sentences, user-visible outcome>

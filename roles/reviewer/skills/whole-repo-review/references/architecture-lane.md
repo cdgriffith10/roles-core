@@ -4,7 +4,7 @@ whole-repo-review pastes this file into the architecture lane's prompt, after th
 
 ## Vocabulary
 
-Use these terms exactly: don't substitute "component," "service," "API," or "boundary." Use the project's glossary (`CONTEXT.md` or `GLOSSARY.md`) for the domain: "the Order intake module," not "the FooBarHandler," and not "the Order service."
+Use these terms consistently: don't substitute "component," "service," or "API" when describing module depth; `"boundary"` is valid for I/O/system edges (matching `builder-edge` and `software-design-doctrine`), while `"seam"` names where a module's interface lives. Use the project's glossary (`GLOSSARY.md` or `AGENTS.md`) for the domain: "the Order intake module," not "the FooBarHandler."
 
 - **Module**: anything with an interface and an implementation. Deliberately scale-agnostic: a function, class, package, or tier-spanning slice.
 - **Interface**: everything a caller must know to use the module correctly: the type signature, but also invariants, ordering constraints, error modes, required configuration, and performance characteristics.
@@ -35,7 +35,7 @@ Walk the code yourself. Don't follow rigid heuristics; explore organically and n
 
 - Where does understanding one concept require bouncing between many small modules?
 - Where are modules **shallow**, with an interface nearly as complex as the implementation?
-- Where have pure functions been extracted just for testability, but the real bugs hide in how they're called (no **locality**)?
+- Where have trivial helper functions been fragmented purely for mocking/testability, scattering tightly coupled state so bugs hide between call sites (no **locality**)? *(Do NOT flag Drake's mandated pure-core / thin-edge split — pure core logic returning values for an edge interpreter is intentional.)*
 - Where do tightly-coupled modules leak across their seams?
 - Which parts of the codebase are untested, or hard to test through their current interface?
 

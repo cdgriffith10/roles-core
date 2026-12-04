@@ -141,22 +141,26 @@ The builder stack uses a **3-tier architecture**:
 - **Tier 1 (`roles/builder/builder.md` + Set B+ sub-roles):** Language-agnostic functional core + anti-gaming root and the 4 Set B+ seats (`builder-model`, `builder-core`, `builder-edge`, `builder-verify`).
 - **Tier 2 (`subroles/builder/builder-{rust,python,ts-js}.md` + `ROUTING.md`):** Thin bottom-up production language overlays injected deterministically by write-set extension before the run.
 
-**Skill-hygiene boundary:** Keep procedural skills lean (1–2 non-conflicting tools per run). Deep FP reference material stays on-demand in `roles/builder/skills/fp-deep-patterns/SKILL.md` — never loaded by default and never a child sub-role.
+**Skill-hygiene boundary & allocation:** Keep procedural skills lean (1–2 non-conflicting tools per phase) and allocate sub-role-specific skills strictly to their seat so parallel Set B+ seats overlap only at `builder.md` root. `codebase-design` (incl. `DESIGN-IT-TWICE.md`) was consolidated into `software-design-doctrine` and archived beside `engineering-principles` under `archive/builder-skills/`.
 
 ```text
 builder
 ├── Tier 0: lints/builder/{python,rust,ts-js}/ + rule-notes.tsv
-├── Tier 1 (Set B+ sub-roles): builder-model, builder-core, builder-edge, builder-verify
+├── Tier 1 (Set B+ sub-roles):
+│   ├── builder-model             ──► (uses root doctrine; no dedicated skill)
+│   ├── builder-core              ──► fp-deep-patterns (on-demand for combinator/streaming libraries)
+│   ├── builder-edge              ──► (uses root doctrine; no dedicated skill)
+│   └── builder-verify            ──► tdd, blast-radius
 ├── Tier 2 (ROUTING.md overlays): builder-rust, builder-python, builder-ts-js
-└── roles/builder/skills/
+└── roles/builder/skills/ (Root-level workflow & decision skills)
     ├── ticket/                   # end-to-end worktree ticket build workflow
-    ├── tdd/                      # red-green loop, tests.md, mocking.md
-    ├── blueprint-architect/      # blueprint templates (Types / Core / Edge)
-    ├── codebase-design/          # DESIGN-IT-TWICE.md, DEEPENING.md
-    ├── software-design-doctrine/ # house engineering invariants (D0-D9, D8 overridden)
-    ├── engineering-principles/   # 24 focused reference principles
-    ├── fp-deep-patterns/         # on-demand deep FP (library/combinator/algorithmic cores only)
-    └── deslop/                   # diff cleanup before PR hand-back
+    ├── blueprint-architect/      # pre-build Types / Core / Edge plan
+    ├── software-design-doctrine/ # single ratified doctrine (D0–D9, D2 Design-It-Twice, D4 Deletion Test, D8 overridden)
+    ├── deslop/                   # pre-handback diff cleanup
+    ├── make-pr-easy-to-review/   # pre-handback reviewer guidance
+    ├── tdd/                      # allocated to builder-verify
+    ├── blast-radius/             # allocated to builder-verify
+    └── fp-deep-patterns/         # allocated to builder-core (on-demand only; never a child sub-role)
 
 reviewer
 └── roles/reviewer/skills/
@@ -186,18 +190,18 @@ Understanding **who invokes what** keeps roles predictable across every runtime:
 **Important boundary — routers recommend, they do not self-spawn:**
 * **`microlab` (`lab next <study> --json`)** starts **no** agents on its own. It reads the hashed files on disk and deterministically names *which* Tier 1 role, Tier 2 sub-roles, team mode, and count `n` belong to the current stage so you, a post-grill hook, or `comms` invoke the right roster without guessing.
 * **`microfactory`** (to be built soon) is the outer software orchestrator that launches Tier 1 `builder`, `reviewer`, and `scout` seats at fixed ticket/PR pipeline checkpoints.
-* **`jev-route`** is the **ad-hoc** hook used when you prompt a general main session *without* passing `--agent <role>` or naming the exact sub-role/panel size — it classifies `{ role, subroles[], mode, n, comms_protocol }` in ~200 ms so the main agent knows who to invoke without loading the full catalog into context.
+* **`jev-route`** is the single **ad-hoc CLI router** used when you prompt a general main session *without* passing `--agent <role>` or naming the exact sub-role/panel size (and called by `microlab`'s `lab how`) — it classifies `{ role, subroles[], overlays?, mode, n, comms_protocol }` in ~150–200 ms without loading the full catalog into context.
 
 ---
 
 ## Auto-Activation & Two-Tier Routing
 
-To avoid stuffing every role and sub-role description into the main agent's context window, routing uses **two layers**:
+Inside any `microlab` study folder, deterministic `lab next <study> --json` is authoritative and never replaced by Jev (`microlab` is the harness for `experimenter`, `analyst`, and `ml`; `microfactory` is the harness for `builder` and `reviewer`). Use `jev-route` / `lab how` only for open-ended ad-hoc requests outside a frozen study stage.
 
 1. **Deterministic Code Routing (inside `microlab`):**
    Run `lab next <study> --json`. `microlab` reads hashed study artifacts on disk (`study.toml`, `needs.json`, `check.json`, `env-review.json`, `versions.json`, `run.json`) and deterministically emits the exact step, tag (`auto | owner | role`), `role`, `subroles[]`, `mode`, `n`, `comms_protocol`, and `spec_open_first` (e.g., post-grill $\to$ `["analyst-objective", "experimenter"]`; locked measured+tuned needs $\to$ `["analyst-measure", "ml-tune"]`; dry-passed missing `env-review.json` $\to$ `3x experimenter` under `homogeneous` + `blind-parallel-then-synthesize`).
 2. **Ad-Hoc Classifier Routing (via Jev — [`bin/jev-route.py`](bin/jev-route.py)):**
-   For open-ended requests outside a frozen study stage, call `jev-route "<request>"` (or `lab how "<request>"`). In one ~150–350 ms call to TypeSafe's Jev classifier (`jev-1.14.0`, 5 s timeout, deterministic local fallback if offline/unconfigured, automatic token-shape secret withholding), it returns:
+   For open-ended requests outside a frozen study stage, call `jev-route "<request>"` (or `lab how "<request>"`). One unified Jev router covers both `microlab` ad-hoc and general routing (no second router needed). In one ~150–350 ms call to TypeSafe's Jev classifier (`jev-1.14.0`, 5 s timeout, deterministic local fallback if offline/unconfigured, automatic token-shape secret withholding), it returns:
    ```json
    {
      "source": "jev",
@@ -211,8 +215,8 @@ To avoid stuffing every role and sub-role description into the main agent's cont
      "reason": ""
    }
    ```
-   * **`mode = "homogeneous"` ($N=3$ identical blind runs $\to$ trace-level synthesizer):** used for single-objective, high-variance search or defect auditing (grounded in *Parallel Synthesis*, `arXiv:2606.14672v1` — passing full grounded tool outputs, never stripping evidence).
-   * **`mode = "heterogeneous"` ($N=2\text{–}3$ distinct sub-roles):** used when functional or epistemic separation applies, enforcing blind commits before any bounded 1-round `comms` critique.
+   * **`mode = "homogeneous"` ($N$ identical blind runs of ONE role or ONE same subtype $\to$ trace-level synthesizer):** e.g., `3x analyst-measure`, `3x ml-evaluate`, or `3x experimenter` (`subroles` holds the single repeated specialist) for high-variance single-objective judgment, PR defect hunting, or spec auditing (*Parallel Synthesis*, `arXiv:2606.14672v1`).
+   * **`mode = "heterogeneous"` ($N=2\text{–}4$ distinct complementary sub-roles):** e.g., `["analyst-objective", "analyst-measure", "analyst-fit-check"]` for epistemic separation, or the 4-seat Set B+ builder split `["builder-model", "builder-core", "builder-edge", "builder-verify"]` (with any Tier 2 language overlays in `"overlays"` via `subroles/builder/ROUTING.md` so they never evict a seat), enforcing blind commits before bounded 1-round `comms` critique.
 
 ---
 
@@ -265,13 +269,16 @@ This generates `~/.gemini/config/plugins/drake-roles/agents/*.md`, mapping Claud
   * Attach **only** the `SKILL.md` files listed in that role's tree above (never upload every skill across all roles — that defeats anti-context-bloat).
   * In the OpenAI Agents SDK, expose `bin/jev-route.py` as a lightweight triage tool on your top-level orchestrator `Agent` so ad-hoc requests return `{ role, subroles[], mode, n, comms_protocol }` before handing off to specialized `Agent` instances or running 3 blind parallel workers into a synthesizer `Agent`.
 
-### 5. Enable the Jev ad-hoc router
+### 5. Enable the Jev ad-hoc router (symlink to prevent drift; only the API key stays outside `roles-core`)
 ```bash
-cp bin/jev-route.py bin/jev-route ~/.claude/bin/
-chmod +x ~/.claude/bin/jev-route.py ~/.claude/bin/jev-route
+chmod +x bin/jev-route.py bin/jev-route
+ln -sf "$PWD/bin/jev-route" ~/.claude/bin/jev-route
+ln -sf "$PWD/bin/jev-route.py" ~/.claude/bin/jev-route.py
+ln -sf "$PWD/bin/test_jev_route.py" ~/.claude/bin/test_jev_route.py
+ln -sf "$PWD/docs/JEV-ROUTER.md" ~/.claude/bin/JEV-ROUTER.md
 
 # Set TYPESAFE_API_KEY in ~/.secrets/models.env (mode 600) or export per command:
-TYPESAFE_API_KEY=... python3 ~/.claude/bin/jev-route.py "Run 3 experimenters to audit this study spec"
+~/.claude/bin/jev-route "Run 3 experimenters to audit this study spec"
 ```
 Without `TYPESAFE_API_KEY` (or on >5 s timeout), `jev-route.py` returns a deterministic local fallback (`"source": "fallback"`) without failing.
 

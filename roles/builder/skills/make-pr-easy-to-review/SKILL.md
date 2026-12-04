@@ -60,7 +60,7 @@ No human is present in a wave, so step 4 and History Cleanup do not run. The wor
 ## Guardrails
 
 - Never hide meaningful behavior changes inside "cleanup".
-- Do not bypass hooks unless the user explicitly asks.
+- Never bypass hooks or add suppression comments (Option 1: stop and report in hand-back if a rule and ticket conflict).
 - If the PR is too large to make reviewable with notes, recommend splitting instead of polishing around the problem.
 
-Port of pstack-Codex 273d217 (cursor-team-kit lineage), unedited. History rewrites and force-pushes wait for Drake's typed line, per AGENTS.md. Model-invoked since 2026-09-03 (Drake: always on with implement and deslop); one description line per session.
+Port of pstack-Codex 273d217 (cursor-team-kit lineage), adapted for Option 1 zero suppressions. History rewrites and force-pushes wait for Drake's typed line, per AGENTS.md. Invoked explicitly by `ticket/SKILL.md` step 9.

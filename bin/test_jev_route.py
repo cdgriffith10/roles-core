@@ -160,6 +160,59 @@ class TestJevRoute(unittest.TestCase):
         self.assertEqual(model["subroles"], ["builder-model"])
         self.assertEqual(model["mode"], "single")
 
+    def test_heterogeneous_builder_preserves_verify_when_language_overlay_named(self):
+        # fails if a Tier 2 language overlay evicts builder-verify from the 4-seat Set B+ panel
+        res = jev_route.route_request(
+            "Build a heterogeneous 4-seat Set B+ Rust builder panel for src/lib.rs",
+            api_key="test-key",
+            post=fake_post("builder", "builder-rust", "heterogeneous", "4"),
+        )
+        self.assertEqual(
+            res["subroles"],
+            ["builder-model", "builder-core", "builder-edge", "builder-verify"],
+        )
+        self.assertEqual(res["n"], 4)
+        self.assertEqual(res["overlays"], ["builder-rust"])
+
+        fb = jev_route.route_request(
+            "Run a 4-seat heterogeneous Rust builder team on src/lib.rs",
+            api_key="",
+        )
+        self.assertEqual(
+            fb["subroles"],
+            ["builder-model", "builder-core", "builder-edge", "builder-verify"],
+        )
+        self.assertEqual(fb["n"], 4)
+        self.assertEqual(fb["overlays"], ["builder-rust"])
+
+    def test_role_subrole_ownership_mismatch_is_normalized(self):
+        # fails if an independent Jev subrole from another role leaks into output
+        res = jev_route.route_request(
+            "Design an experiment",
+            api_key="test-key",
+            post=fake_post("experimenter", "analyst-objective", "single", "1"),
+        )
+        self.assertEqual(res["role"], "experimenter")
+        self.assertEqual(res["subroles"], ["experimenter"])
+
+    def test_homogeneous_same_subtype_and_pair_fallback(self):
+        # fails if homogeneous same-subtype analyst panel or 2-agent fallback breaks
+        hom = jev_route.route_request(
+            "Run 3 identical blind analyst-measure agents to estimate noise s2",
+            api_key="test-key",
+            post=fake_post("analyst", "analyst-measure", "homogeneous", "3"),
+        )
+        self.assertEqual(hom["subroles"], ["analyst-measure"])
+        self.assertEqual(hom["mode"], "homogeneous")
+        self.assertEqual(hom["n"], 3)
+
+        pair = jev_route.route_request(
+            "Pair 2-agent different analyst and ml review of this loss formula",
+            api_key="",
+        )
+        self.assertEqual(pair["mode"], "heterogeneous")
+        self.assertEqual(pair["n"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

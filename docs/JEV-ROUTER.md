@@ -3,8 +3,10 @@
 Lightweight ad-hoc router backed by TypeSafe's Jev classifier (`https://api.typesafe.ai/v1/systemone`, `jev-1.14.0`). It keeps the full role/sub-role catalog out of the calling agent's context window and returns strict JSON in ~150–350 ms.
 
 ## Two-Tier Routing Architecture
+Inside any `microlab` study folder, deterministic `lab next <study> --json` is authoritative and never replaced by Jev; use `jev-route` / `lab how` only for ad-hoc requests outside a frozen study stage.
+
 1. **Deterministic (`microlab` stages):** Run `lab next <study> --json` (or `lab card <study>`). `microlab` derives the exact stage, tag (`auto | owner | role`), `role`, `subroles[]`, `mode`, `n`, `comms_protocol`, and `spec_open_first` directly from the hashed files on disk (`study.toml`, `needs.json`, `check.json`, `env-review.json`, `versions.json`, `run.json`).
-2. **Ad-hoc (`jev-route` / `lab how`):** When a prompt does not belong to a frozen `microlab` study stage and needs role/sub-role or team-composition selection (`single` vs. `homogeneous` Parallel Synthesis vs. `heterogeneous` epistemic split), run:
+2. **Ad-hoc (`jev-route` / `lab how`):** Single unified Jev CLI router (`roles-core/bin/jev-route.py`) for open-ended requests outside a frozen study stage — deciding single specialist, same-subtype `homogeneous` Parallel Synthesis, or distinct-subtype `heterogeneous` splits:
    ```bash
    ~/.claude/bin/jev-route "<plain-English request>" [--n 3]
    # or inside microlab:
@@ -17,17 +19,18 @@ Lightweight ad-hoc router backed by TypeSafe's Jev classifier (`https://api.type
   "source": "jev",
   "model": "jev-1.14.0",
   "latency_ms": 180,
-  "role": "analyst",
-  "subroles": ["analyst-objective", "analyst-measure", "analyst-fit-check"],
+  "role": "builder",
+  "subroles": ["builder-model", "builder-core", "builder-edge", "builder-verify"],
+  "overlays": ["builder-rust"],
   "mode": "heterogeneous",
-  "n": 3,
+  "n": 4,
   "comms_protocol": "blind-commit-then-1-round-comms",
   "reason": ""
 }
 ```
 * `mode = "single"` (`n = 1`): `comms_protocol = "direct"`.
-* `mode = "homogeneous"` (`n > 1`): $N$ independent blind runs of the same role $\to$ trace-level synthesizer (`comms_protocol = "blind-parallel-then-synthesize"`).
-* `mode = "heterogeneous"` (`n > 1`): $N$ distinct epistemic/functional sub-roles (`comms_protocol = "blind-commit-then-1-round-comms"`).
+* `mode = "homogeneous"` (`n > 1`): $N$ identical blind runs of one role or one same subtype (e.g., `3x analyst-measure` or `3x experimenter`) $\to$ trace-level synthesizer (`comms_protocol = "blind-parallel-then-synthesize"`).
+* `mode = "heterogeneous"` (`n = 2..4`): $N$ distinct epistemic/functional sub-roles (e.g., `analyst-{objective,measure,fit-check}` or Set B+ `builder-{model,core,edge,verify}`, with any Tier 2 language overlays in `"overlays"` so they never evict a seat; `comms_protocol = "blind-commit-then-1-round-comms"`).
 
 ## Security & Fail-Safe Behavior
 * Credentials stay inside `~/.secrets/models.env` (`TYPESAFE_API_KEY`) and are injected per-call by `~/.claude/bin/withkeys models -- ...` inside `~/.claude/bin/jev-route`. Keys are never exported globally or printed.
@@ -36,5 +39,5 @@ Lightweight ad-hoc router backed by TypeSafe's Jev classifier (`https://api.type
 
 ## Tests
 ```bash
-python3 ~/.claude/bin/test_jev_route.py -v
+python3 bin/test_jev_route.py -v
 ```

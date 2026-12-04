@@ -5,11 +5,11 @@ description: Test-driven development. Use when the user wants to build features 
 
 # Test-Driven Development
 
-TDD is the red → green loop; this is the reference that makes the loop produce tests worth keeping. When exploring, read `CONTEXT.md` (if present) so test names match the domain language, and respect ADRs in the touched area.
+TDD is the red → green → refactor loop; this is the reference that makes the loop produce tests worth keeping. Apply test-first per `software-design-doctrine` B2 triggers (unclear interface after Design-It-Twice, suspected complexity, unusual behavior, bug isolation, pre-refactor without coverage; legacy on demand). When exploring, read the repo glossary/ADRs (if present) so test names match domain language.
 
 Tests verify behavior through public interfaces, never implementation details: code can change entirely and the tests shouldn't. A good test reads like a specification and survives refactors. Examples: [tests.md](tests.md); mocking: [mocking.md](mocking.md).
 
-**Seams.** A seam is the public boundary you test at. Tests live only at seams that are written down and confirmed with the user BEFORE any test is written — no test at an unconfirmed seam. Ask: "What's the public interface, and which seams should we test?" Agreeing seams up front puts effort on critical paths, not every edge case.
+**Seams.** A seam is the public boundary you test at. On an approved ticket, the blueprint's tasks are the agreed seams—do not re-ask the user. Outside ticket mode, confirm the public interface and seams with the user before writing tests.
 
 **Anti-patterns:**
 
@@ -19,4 +19,4 @@ Tests verify behavior through public interfaces, never implementation details: c
 
 **Running tests:** use the repo's AGENTS.md command; on this Mac that is `studio-test` (studio-ci skill). One file per cycle, never the whole suite (see `diagnosing-bugs/references/project-loops.md`).
 
-**Rules of the loop:** Red before green — failing test first, then only enough code to pass it; no speculative features. One seam, one test, one minimal implementation per cycle. Refactoring is not part of the loop — it belongs to the review stage (`sf-code-review`), not the red → green cycle.
+**Rules of the loop:** Red before green — failing test first, then only enough code to pass it; no speculative features. One seam, one test, one minimal implementation per cycle. Refactor inside the builder's red → green → refactor cycle while tests stay green before committing (`sf-code-review` is read-only and never edits code).

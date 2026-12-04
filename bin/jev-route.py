@@ -42,7 +42,7 @@ SECRET_TOKEN_RX = re.compile(
 )
 
 ROLE_CRITERIA = {
-    "analyst": "Data analysis, statistical inference (IID, MoM, MLE, CIs), probability modeling, causal inference, regression, forecasting, queuing/simulation, or defining study loss/objective formulas.",
+    "analyst": "Data analysis, statistical inference (IID, MoM, MLE, CIs), probability modeling, causal inference, regression, forecasting, queuing/simulation, or defining/auditing study loss and objective formulas (use analyst even when asked to run blind analysts to audit an objective/loss).",
     "ml": "Training, tuning, evaluating, or diagnosing a predictive ML model that must generalize to future data (tabular, pretrained/LoRA, conformal intervals, shift).",
     "experimenter": "Designing, sizing, running, or reading out a randomized experiment, A/B test, prompt/model trial, or microlab compare/estimate study with a null arm.",
     "builder": "Implementing a GitHub ticket, writing code and tests, or refactoring in a repository worktree (Rust, Python, TypeScript/JavaScript).",
@@ -50,7 +50,7 @@ ROLE_CRITERIA = {
     "engineer": "Simplifying, deleting unnecessary steps, or cutting cycle time from a spec, workflow, role file, or process.",
     "scout": "Read-only sizing of tickets before a build wave: tier, write_set, verify_command, and missed dependency edges.",
     "recon": "Fast read-only broad codebase or file sweep returning grounded counts, paths, and conclusions.",
-    "verify": "Adversarial re-derivation of a claim, measurement, PR, or worker report from scratch ignoring producer evidence.",
+    "verify": "Adversarial re-derivation of a producer's claim, PR check, measurement, or worker report from scratch ignoring producer evidence (only when no specific role like analyst or experimenter was named).",
     "none": "None of the specialized roles fit; handle directly in the main session.",
 }
 
@@ -73,9 +73,11 @@ SUBROLE_CRITERIA = {
 
 MODE_CRITERIA = {
     "single": "One focused specialist is sufficient; no multi-agent panel or parallel synthesis is needed.",
-    "homogeneous": "Run N identical independent blind agents on the SAME prompt then synthesize (Parallel Synthesis) for high-variance single-objective judgment, PR defect hunting, or spec auditing.",
-    "heterogeneous": "Run N DIFFERENT complementary roles/sub-roles on orthogonal slices or epistemic duties (e.g., objective + measure + fit-check, or analyst + ml + experimenter, or proponent + verify).",
+    "homogeneous": "Run N identical independent blind agents of ONE role or ONE same subtype (e.g., 3x analyst-measure, 3x ml-evaluate, or 3x experimenter) on the SAME prompt then synthesize (Parallel Synthesis) for high-variance single-objective judgment, PR defect hunting, or spec auditing.",
+    "heterogeneous": "Run N DIFFERENT complementary subtypes on orthogonal slices or epistemic duties (e.g., analyst-objective + analyst-measure + analyst-fit-check, or Set B+ builder-model/core/edge/verify, or analyst + ml + experimenter).",
 }
+
+TIER2_LANGUAGE_OVERLAYS = {"builder-rust", "builder-python", "builder-ts-js"}
 
 TEAM_SIZE_CRITERIA = {
     "1": "Single agent (routine or focused task).",
@@ -162,8 +164,17 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
     else:
         role = "none"
 
-    asks_panel = bool(re.search(r"\b(panel|team|swarm|synthesis|comms|groupchat|3\s+|three\s+|4\s+|four\s+|set\s+b\+?)\b", low))
-    asks_diff = any(w in low for w in ("different", "heterogeneous", "split", "objective and measure", "analyst and ml", "pipeline", "set b", "model, core"))
+    asks_panel = bool(re.search(r"\b(panel|team|swarm|synthesis|comms|groupchat|pair|two|three|four|set\s+b\+?)\b|\b[234](?:\s+|-)", low))
+    asks_diff = any(w in low for w in ("different", "heterogeneous", "split", "objective and measure", "analyst and ml", "pipeline", "set b", "model, core", "distinct"))
+
+    overlays: list[str] = []
+    if role == "builder":
+        if "rust" in low or ".rs" in low:
+            overlays.append("builder-rust")
+        if "python" in low or ".py" in low:
+            overlays.append("builder-python")
+        if any(w in low for w in ("typescript", "javascript", ".ts", ".js")):
+            overlays.append("builder-ts-js")
 
     subrole = "none"
     if role == "analyst":
@@ -191,19 +202,17 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
             subrole = "builder-edge"
         elif any(w in low for w in ("mock-free", "algebraic law", "1-worker", "shrinking generator", "builder-verify")):
             subrole = "builder-verify"
-        elif "rust" in low or ".rs" in low:
-            subrole = "builder-rust"
-        elif "python" in low or ".py" in low:
-            subrole = "builder-python"
-        elif any(w in low for w in ("typescript", "javascript", ".ts", ".js")):
-            subrole = "builder-ts-js"
+        elif len(overlays) == 1:
+            subrole = overlays[0]
 
     if explicit_n is not None and explicit_n > 1:
         n = explicit_n
         mode = "heterogeneous" if asks_diff else "homogeneous"
     elif asks_panel:
-        if (role == "builder" and asks_diff) or re.search(r"\b(4\s+|four\s+|set\s+b\+?)\b", low):
+        if (role == "builder" and asks_diff) or re.search(r"\b(?:four|set\s+b\+?)\b|\b4(?:\s+|-)", low):
             n = 4
+        elif re.search(r"\b(?:two|pair)\b|\b2(?:\s+|-)", low):
+            n = 2
         else:
             n = 3
         mode = "heterogeneous" if asks_diff else "homogeneous"
@@ -219,6 +228,7 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
         subrole=subrole,
         mode=mode,
         n=n,
+        overlays=overlays if (role == "builder" and mode == "heterogeneous") else [],
         reason=reason,
     )
 
@@ -232,17 +242,27 @@ def build_output(
     subrole: str,
     mode: str,
     n: int,
+    overlays: list[str] | None = None,
     reason: str = "",
 ) -> dict:
+    # Enforce role <-> subrole ownership so an independent Jev subrole pick cannot contradict role.
+    if subrole != "none" and not subrole.startswith(f"{role}-"):
+        subrole = "none"
+
+    active_overlays = list(overlays or [])
     if n <= 1:
         mode = "single"
         subroles = [subrole] if subrole != "none" else ([role] if role != "none" else [])
         comms_protocol = "direct"
     elif mode == "heterogeneous":
         pool = list(HETEROGENEOUS_SETS.get(role, [role, "recon", "verify"]))
-        if subrole != "none" and subrole not in pool:
+        if subrole in TIER2_LANGUAGE_OVERLAYS and role == "builder":
+            if subrole not in active_overlays:
+                active_overlays.append(subrole)
+        elif subrole != "none" and subrole not in pool:
             pool.insert(0, subrole)
         subroles = pool[:n]
+        n = len(subroles)
         comms_protocol = "blind-commit-then-1-round-comms"
     else:
         mode = "homogeneous"
@@ -250,7 +270,7 @@ def build_output(
         subroles = [unit] if unit != "none" else []
         comms_protocol = "blind-parallel-then-synthesize"
 
-    return {
+    out = {
         "source": source,
         "model": model,
         "latency_ms": latency_ms,
@@ -261,6 +281,9 @@ def build_output(
         "comms_protocol": comms_protocol,
         "reason": reason,
     }
+    if active_overlays:
+        out["overlays"] = sorted(set(active_overlays))
+    return out
 
 
 def route_request(
@@ -287,7 +310,7 @@ def route_request(
     t0 = time.monotonic()
     try:
         status, raw = post(url, key, body, timeout_s)
-    except Exception as exc:  # noqa: BLE001
+    except (OSError, urllib.error.URLError, ValueError) as exc:
         return fallback_route(request_text, explicit_n, reason=f"call_failed:{type(exc).__name__}")
     latency_ms = int((time.monotonic() - t0) * 1000)
 
@@ -328,6 +351,12 @@ def print_table() -> None:
     print("\nModes:")
     for k, v in MODE_CRITERIA.items():
         print(f"  - {k}: {v}")
+    print("\nTeam sizes:")
+    for k, v in TEAM_SIZE_CRITERIA.items():
+        print(f"  - {k}: {v}")
+    print("\nHeterogeneous sets:")
+    for k, v in HETEROGENEOUS_SETS.items():
+        print(f"  - {k}: {', '.join(v)}")
 
 
 def main(argv: list[str] | None = None) -> int:
