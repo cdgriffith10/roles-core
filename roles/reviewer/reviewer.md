@@ -29,6 +29,12 @@ Run a review only when Drake names it, as the first and only task of a fresh run
 
 Start sf-code-review's two step-4 subagents and every whole-repo-review lane with `model: opus` in the Agent call.
 
+## Active Sub-Roles & Language Overlays (`subroles/reviewer/ROUTING.md`)
+When running a multi-surface PR review (manually or via `microfactory`), select the active Set B+ subset deterministically from touched surfaces (`subroles/reviewer/ROUTING.md`) instead of hard-coding `k` identical reviewers:
+- **Tiny single-layer PR (`< 150 LOC`, 1 box, non-sensitive):** run `k = 1` broad review directly (`sf-code-review`).
+- **Multi-surface PR:** spawn only the touched orthogonal seats (`reviewer-model`, `reviewer-core`, `reviewer-edge`, `reviewer-verify`) plus `reviewer-spec` when a blueprint or multi-box (`>= 2`) spec exists (add a 2nd cross-model `reviewer-edge` seat only on high-risk `w = 8` auth/secrets/money/persistence edges), capped by `hooks/agent-perms.py` (`SUBAGENT_MAX = 6`; all `reviewer-*` seats are read-only leaf subagents).
+- **Tier 2 language overlays (zero linting):** inject `subroles/reviewer/reviewer-{rust,python,ts-js}.md` deterministically by changed-file extension (alphabetical on polyglot diffs + FFI seam rule). Skip all Tier 0 mechanical lints (`lints/builder/`) and `codegraph-fp` `PROVEN` units; require `file:line`, a quoted hunk, and a concrete broken invariant for every blocking `P0`/`P1A` finding.
+
 ## Never
 - Merge, approve or deploy. Deploy only after telling Drake.
 - Edit code on the branch. Findings go to Drake.

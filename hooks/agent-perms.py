@@ -44,11 +44,21 @@ TEXT_SCRIPTS = ("text-drake.py", "notify-telegram.sh")
 RUNNERS = {"python", "python3", "python3.14", "uv", "ssh"} | {"bash", "sh", "zsh"}
 LIBRARIAN_CALLERS = ("analyst", "ml", "experimenter", "finance", "scribe", "builder", "database-architect")
 CORE_ROLES = ("analyst", "ml", "experimenter", "engineer", "builder", "reviewer")
+BUILDER_SUBROLES = ("builder-model", "builder-core", "builder-edge", "builder-verify")
+REVIEWER_SUBROLES = ("reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify", "reviewer-spec")
+READ_ONLY_TOOLS_DENIED = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+GIT_WRITES = {
+    "add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge",
+    "mv", "rebase", "reset", "restore", "revert", "rm", "stash", "switch", "tag",
+}
 READ_ONLY_HELPERS = {"librarian", "finder", "recon", "scout", "verify"}
 DELEGATION_TARGETS = READ_ONLY_HELPERS | set(CORE_ROLES) | {"general-purpose"}
 LAUNCHES = {
     **{who: {"librarian"} for who in LIBRARIAN_CALLERS},
     **{who: DELEGATION_TARGETS for who in CORE_ROLES},
+    "builder": DELEGATION_TARGETS | set(BUILDER_SUBROLES),
+    "reviewer": DELEGATION_TARGETS | set(REVIEWER_SUBROLES),
+    **{who: set() for who in REVIEWER_SUBROLES},
     "scout": {"librarian", "finder", "recon", "verify"},
     "social": {"social-poster"},
 }
@@ -135,6 +145,20 @@ def is_push(argv):
     return w[:1] in (["push"], ["send-pack"]) or w[:2] == ["subtree", "push"]
 
 
+def git_write(argv):
+    """Return the mutating git subcommand name if argv mutates git/worktree state, else None."""
+    if os.path.basename(argv[0]) != "git":
+        return None
+    w = words(argv, GIT_ARGS)
+    if not w:
+        return None
+    if w[0] in GIT_WRITES:
+        return f"git {w[0]}"
+    if w[0] == "branch" and any(a in ("-d", "-D", "-m", "-M", "-c", "-C", "--delete", "--move", "--copy") for a in w[1:]):
+        return "git branch"
+    return None
+
+
 def gh_write(argv):
     if os.path.basename(argv[0]) != "gh":
         return None
@@ -204,6 +228,11 @@ def check(cmd, agent_type):
         if is_push(argv) and agent_type not in PUSHERS:
             return (f"agent-perms: {agent_type} may not git push. Only {' and '.join(sorted(PUSHERS))} push "
                     f"(Drake's rule, 2026-10-15). Commit, then hand the branch back to the main session.")
+        if agent_type in REVIEWER_SUBROLES:
+            gw = git_write(argv)
+            if gw:
+                return (f"agent-perms: read-only reviewer sub-role {agent_type} may not run {gw}. "
+                        f"Report findings without changing git or worktree state.")
         what = gh_write(argv)
         if what:
             return (f"agent-perms: subagents do not write to GitHub ({what} by {agent_type}). Hand it back "
@@ -250,11 +279,21 @@ def main():
     tool, ti = inp.get("tool_name"), inp.get("tool_input") or {}
     if tool == "Bash":
         why, what = check(ti.get("command") or "", who), ti.get("command") or ""
+    elif tool in READ_ONLY_TOOLS_DENIED and who in REVIEWER_SUBROLES:
+        what = ti.get("file_path") or ti.get("path") or tool
+        why = (f"agent-perms: read-only reviewer sub-role {who} may not use {tool}. "
+               f"Findings go back to the reviewer or builder.")
     elif tool in ("Agent", "Task") and who in LAUNCHES:
         what = ti.get("subagent_type") or "general-purpose"
-        why = None if what in LAUNCHES[who] else (
-            f"agent-perms: {who} may launch only {' and '.join(sorted(LAUNCHES[who]))}, not {what}. "
-            f"Hand other work back to the main session.")
+        allowed = LAUNCHES[who]
+        if what in allowed:
+            why = None
+        elif not allowed:
+            why = (f"agent-perms: leaf sub-role {who} may not launch subagents ({what}). "
+                   f"Return findings directly to the parent reviewer.")
+        else:
+            why = (f"agent-perms: {who} may launch only {' and '.join(sorted(allowed))}, not {what}. "
+                   f"Hand other work back to the main session.")
         if not why and what == "finder" and finder_count(inp["agent_id"], ti.get("prompt") or "") > FINDER_MAX:
             why = (f"agent-perms: {who} has used its {FINDER_MAX} finder launches for this run (Drake, "
                    f"2026-11-25: no searching the internet when not necessary). Work from what you have.")

@@ -213,6 +213,64 @@ class TestJevRoute(unittest.TestCase):
         self.assertEqual(pair["mode"], "heterogeneous")
         self.assertEqual(pair["n"], 2)
 
+    def test_heterogeneous_reviewer_set_b_plus_and_spec_panel(self):
+        # fails if Set B+ reviewer panel fails to emit all 4-5 seats or drops evidence-gated protocol
+        res4 = jev_route.route_request(
+            "Run a 4-seat heterogeneous Set B+ reviewer panel on this PR",
+            api_key="test-key",
+            post=fake_post("reviewer", "reviewer-model", "heterogeneous", "4"),
+        )
+        self.assertEqual(res4["role"], "reviewer")
+        self.assertEqual(
+            res4["subroles"],
+            ["reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify"],
+        )
+        self.assertEqual(res4["n"], 4)
+        self.assertEqual(res4["comms_protocol"], "blind-commit-then-evidence-gated-union")
+
+        res5 = jev_route.route_request(
+            "Run a 5-seat heterogeneous reviewer panel with spec audit",
+            api_key="test-key",
+            post=fake_post("reviewer", "reviewer-spec", "heterogeneous", "5"),
+        )
+        self.assertEqual(
+            res5["subroles"],
+            ["reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify", "reviewer-spec"],
+        )
+        self.assertEqual(res5["n"], 5)
+
+    def test_reviewer_pr_adaptive_surface_routing_and_overlays(self):
+        # fails if PR-adaptive reviewer fallback fails to select touched surfaces or drops alphabetical overlays
+        edge_pr = jev_route.route_request(
+            "Review PR touching Rust and Python FFI boundary persistence, tests, and blueprint Done when boxes",
+            api_key="",
+        )
+        self.assertEqual(edge_pr["role"], "reviewer")
+        self.assertEqual(edge_pr["mode"], "heterogeneous")
+        self.assertEqual(edge_pr["subroles"], ["reviewer-edge", "reviewer-verify", "reviewer-spec"])
+        self.assertEqual(edge_pr["n"], 3)
+        self.assertEqual(edge_pr["overlays"], ["reviewer-python", "reviewer-rust"])
+        self.assertEqual(edge_pr["comms_protocol"], "blind-commit-then-evidence-gated-union")
+
+        jev_overlay = jev_route.route_request(
+            "Run a 4-seat heterogeneous TypeScript PR review",
+            api_key="test-key",
+            post=fake_post("reviewer", "reviewer-ts-js", "heterogeneous", "4"),
+        )
+        self.assertEqual(
+            jev_overlay["subroles"],
+            ["reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify"],
+        )
+        self.assertEqual(jev_overlay["overlays"], ["reviewer-ts-js"])
+
+        single_spec = jev_route.route_request(
+            "Code review strictly for blueprint scope creep",
+            api_key="",
+        )
+        self.assertEqual(single_spec["role"], "reviewer")
+        self.assertEqual(single_spec["subroles"], ["reviewer-spec"])
+        self.assertEqual(single_spec["mode"], "single")
+
 
 if __name__ == "__main__":
     unittest.main()

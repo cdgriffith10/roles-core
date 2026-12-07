@@ -179,5 +179,36 @@ class FinderCap(unittest.TestCase):
         self.assertEqual(got, ["pass"] * 6 + ["deny"])
 
 
+class ReviewerSubroles(unittest.TestCase):
+    SUBROLES = ("reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify", "reviewer-spec")
+
+    def test_reviewer_launches_its_set_b_plus_and_spec_subroles(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            for i, sub in enumerate(self.SUBROLES):
+                self.assertEqual(launch(sub, "reviewer", home=home, prompt=f"rev-{i}"), "pass", sub)
+            # 6th distinct launch (e.g., 2nd cross-model reviewer-edge) fits SUBAGENT_MAX=6; 7th is denied
+            self.assertEqual(launch("reviewer-edge", "reviewer", home=home, prompt="rev-cross-model"), "pass")
+            self.assertEqual(launch("reviewer-edge", "reviewer", home=home, prompt="rev-7th"), "deny")
+
+    def test_reviewer_subroles_are_read_only_leaf_seats(self):
+        for who in self.SUBROLES:
+            for sub in ("recon", "librarian", "verify", "reviewer-edge", "general-purpose"):
+                self.assertEqual(launch(sub, who), "deny", f"{who} -> {sub}")
+            for cmd in ("git push origin main", "git commit -m x", "git add .", "git checkout main",
+                        "git reset --hard", "git apply patch.diff", "git branch -D feat",
+                        "gh pr comment 1 -b hi"):
+                self.assertEqual(run(cmd, who), "deny", f"{who}: {cmd}")
+            for cmd in ("git diff origin/main...HEAD", "git log -n 5 --oneline", "git show HEAD:README.md",
+                        "git status -sb", "git rev-parse HEAD", "gh pr diff 1"):
+                self.assertEqual(run(cmd, who), "pass", f"{who}: {cmd}")
+            for tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+                inp = {"tool_name": tool, "tool_input": {"file_path": "/tmp/a.py"},
+                       "session_id": "test", "agent_id": "a1", "agent_type": who}
+                out = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(inp), capture_output=True,
+                                     text=True, check=True, env={"HOME": "/nonexistent"}).stdout
+                self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny", f"{who}: {tool}")
+
+
 if __name__ == "__main__":
     unittest.main()

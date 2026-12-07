@@ -45,6 +45,14 @@ A **role / sub-role** is a top-down epistemic boundary that decides *how an agen
 * **`builder-rust`** ([`subroles/builder/builder-rust.md`](subroles/builder/builder-rust.md)) — Tier 2 Rust production overlay pairing `lints/builder/rust/` (`clippy.toml` + `lints.txt` + Option 1 zero-suppression scan) with ownership, `serde` edge DTOs, and `tokio` cancellation hygiene.
 * **`builder-python`** ([`subroles/builder/builder-python.md`](subroles/builder/builder-python.md)) — Tier 2 Python production overlay pairing `lints/builder/python/` (`ruff.toml` + AST checks + `--ignore-noqa`) with frozen dataclasses, `Ok`/`Err`, `TaskGroup`/`ExitStack`, and C-ext boundary rules.
 * **`builder-ts-js`** ([`subroles/builder/builder-ts-js.md`](subroles/builder/builder-ts-js.md)) — Tier 2 TypeScript/JavaScript production overlay pairing `lints/builder/ts-js/` (`eslint.config.mjs` + `tsconfig.lint.json` + `--no-inline-config`) with strict typing, bounded async, and ESM/CJS hygiene.
+* **`reviewer-model`** ([`subroles/reviewer/model.md`](subroles/reviewer/model.md)) — Reviewer Set B+ seat auditing closed ADTs, smart constructors, summary monoids, effect ADTs, wire precision, and forward/backward schema evolution (zero linting).
+* **`reviewer-core`** ([`subroles/reviewer/core.md`](subroles/reviewer/core.md)) — Reviewer Set B+ seat auditing referential transparency, pure `step(state, event)` transitions, parametricity, stack safety, sequencing/fusion, and APOSD cohesion (exempts `codegraph-fp` `PROVEN` units and Tier 0 lints).
+* **`reviewer-edge`** ([`subroles/reviewer/edge.md`](subroles/reviewer/edge.md)) — Reviewer Set B+ seat auditing deep interfaces, boundary parsing, D8 error boundaries, resource/concurrency/persistence/isolation safety, security checklist, and polyglot FFI seams.
+* **`reviewer-verify`** ([`subroles/reviewer/verify.md`](subroles/reviewer/verify.md)) — Reviewer Set B+ seat auditing test integrity/anti-gaming, mock-free literal core tests, effect-interpreter tests, algebraic laws, 1-worker deadlock/cleanup proofs, D9 benchmarks, and comment hygiene.
+* **`reviewer-spec`** ([`subroles/reviewer/spec.md`](subroles/reviewer/spec.md)) — Orthogonal reviewer seat auditing diff adherence against branch blueprints and multi-box `Done when` criteria without mixing design or style smells.
+* **`reviewer-rust`** ([`subroles/reviewer/reviewer-rust.md`](subroles/reviewer/reviewer-rust.md)) — Tier 2 zero-lint Rust review overlay auditing semantic ownership, `tokio` cancellation safety, `serde` ingress vs persisted DTO evolution, and `unsafe` soundness.
+* **`reviewer-python`** ([`subroles/reviewer/reviewer-python.md`](subroles/reviewer/reviewer-python.md)) — Tier 2 zero-lint Python review overlay auditing semantic immutability, typing discipline, C-extension/numpy boundaries, `TaskGroup`/`ExitStack`, and mock-free literal core tests.
+* **`reviewer-ts-js`** ([`subroles/reviewer/reviewer-ts-js.md`](subroles/reviewer/reviewer-ts-js.md)) — Tier 2 zero-lint TypeScript/JavaScript review overlay auditing semantic narrowing, bounded async, `Map` serialization, ESM/CJS hygiene, and plain-JS safety.
 
 ---
 
@@ -163,6 +171,14 @@ builder
     └── fp-deep-patterns/         # allocated to builder-core (on-demand only; never a child sub-role)
 
 reviewer
+├── Tier 0 Exemption: skips lints/builder/* (permission-scoped to builder*) & codegraph-fp PROVEN units
+├── Tier 1 (PR-Adaptive Set B+ + Spec via subroles/reviewer/ROUTING.md):
+│   ├── reviewer-model            ──► domain algebra, ADTs, monoids, persisted/wire schema evolution
+│   ├── reviewer-core             ──► RT purity, step transitions, stack safety, fusion, APOSD cohesion
+│   ├── reviewer-edge             ──► D3/D7/D8 seams, concurrency/persistence/isolation, security & FFI
+│   ├── reviewer-verify           ──► anti-gaming, mock-free core tests, laws, deadlocks, D9 & comments
+│   └── reviewer-spec             ──► orthogonal blueprint / multi-box Done-when adherence (opt-in)
+├── Tier 2 (Zero-Lint ROUTING.md overlays): reviewer-rust, reviewer-python, reviewer-ts-js
 └── roles/reviewer/skills/
     ├── sf-code-review/           # single branch/PR defect review
     ├── whole-repo-review/        # multi-lane repository audit
@@ -185,6 +201,7 @@ Understanding **who invokes what** keeps roles predictable across every runtime:
 | **Tier 1 Primary Roles** | `experimenter`, `analyst`, `ml`, `builder`, `reviewer`, `engineer` | **Invoked manually by you** — via CLI flag (`claude --agent experimenter`, `claude --agent analyst`), by asking your main session to invoke the role, or at fixed **`microfactory`** pipeline points (`builder` / `reviewer`). |
 | **Helper Seats** | `scout`, `recon`, `verify`, `finder` | Follow the exact same role/skill principles as Tier 1, but are **primarily invoked as subagents** by Tier 1 roles (or the main session) rather than started manually as standalone top-level sessions. |
 | **Builder Sub-Roles & Overlays** | Tier 1 Set B+: `builder-{model,core,edge,verify}`; Tier 2 Overlays: `builder-{rust,python,ts-js}` | Set B+ seats selected via `jev-route` / panel dispatch; Tier 2 language overlays injected deterministically by write-set extension (`subroles/builder/ROUTING.md`), guarded cast-wide by Tier 0 `lints/builder/`. |
+| **Reviewer Sub-Roles & Overlays** | Tier 1 Set B+ + Spec: `reviewer-{model,core,edge,verify,spec}`; Tier 2 Overlays: `reviewer-{rust,python,ts-js}` | Selected PR-adaptively from touched diff surfaces (`subroles/reviewer/ROUTING.md` / `jev-route`); Tier 2 zero-lint overlays injected deterministically by changed-file extension; enforced as read-only leaf seats by `hooks/agent-perms.py`. |
 | **Tier 2 Research Sub-Roles** | `analyst-{objective,measure,fit-check}`, `ml-{tune,fit,evaluate}` | Activated deterministically by stage routing (`microlab` / `comms`) or selected via `jev-route` on ad-hoc prompts. |
 
 **Important boundary — routers recommend, they do not self-spawn:**
@@ -216,7 +233,7 @@ Inside any `microlab` study folder, deterministic `lab next <study> --json` is a
    }
    ```
    * **`mode = "homogeneous"` ($N$ identical blind runs of ONE role or ONE same subtype $\to$ trace-level synthesizer):** e.g., `3x analyst-measure`, `3x ml-evaluate`, or `3x experimenter` (`subroles` holds the single repeated specialist) for high-variance single-objective judgment, PR defect hunting, or spec auditing (*Parallel Synthesis*, `arXiv:2606.14672v1`).
-   * **`mode = "heterogeneous"` ($N=2\text{–}4$ distinct complementary sub-roles):** e.g., `["analyst-objective", "analyst-measure", "analyst-fit-check"]` for epistemic separation, or the 4-seat Set B+ builder split `["builder-model", "builder-core", "builder-edge", "builder-verify"]` (with any Tier 2 language overlays in `"overlays"` via `subroles/builder/ROUTING.md` so they never evict a seat), enforcing blind commits before bounded 1-round `comms` critique.
+   * **`mode = "heterogeneous"` ($N=2\text{–}5$ distinct complementary sub-roles):** e.g., `["analyst-objective", "analyst-measure", "analyst-fit-check"]` for epistemic separation, the 4-seat Set B+ builder split `["builder-model", "builder-core", "builder-edge", "builder-verify"]`, or PR-adaptive `reviewer-{model,core,edge,verify,spec}` (with any Tier 2 language overlays in `"overlays"` via `ROUTING.md` so they never evict a seat), enforcing blind commits before bounded 1-round `comms` critique (`blind-commit-then-evidence-gated-union` for reviewer panels).
 
 ---
 
@@ -243,7 +260,7 @@ done
 cp hooks/agent-perms.py ~/.claude/hooks/agent-perms.py
 chmod +x ~/.claude/hooks/agent-perms.py
 ```
-Register `~/.claude/hooks/agent-perms.py` as a `PreToolUse` hook matching `Bash|Agent|Task` in `~/.claude/settings.json`. It allows core roles to cross-delegate while blocking external-channel seats (`messenger`, `social-poster`, `crm`) and capping spawns (`SUBAGENT_MAX = 6`, `FINDER_MAX = 3`, `RECON_MAX = 3`).
+Register `~/.claude/hooks/agent-perms.py` as a `PreToolUse` hook matching `Bash|Agent|Task|Edit|Write|MultiEdit` in `~/.claude/settings.json`. It allows core roles to cross-delegate (`builder` $\to$ `builder-*`, `reviewer` $\to$ `reviewer-*`), enforces `reviewer-*` sub-roles as strict read-only leaf seats (denying file edits, git writes, pushes, GitHub writes, and nested spawns), blocks external-channel seats (`messenger`, `social-poster`, `crm`), and caps spawns (`SUBAGENT_MAX = 6`, `FINDER_MAX = 3`, `RECON_MAX = 3`).
 
 ### 3. Sync roles into Google Antigravity (`drake-roles` plugin)
 ```bash

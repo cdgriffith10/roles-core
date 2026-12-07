@@ -68,22 +68,33 @@ SUBROLE_CRITERIA = {
     "builder-rust": "Build or refactor Rust code with clippy/cargo checks (Tier 2 overlay).",
     "builder-python": "Build or refactor Python code with ruff/pytest checks (Tier 2 overlay).",
     "builder-ts-js": "Build or refactor TypeScript or JavaScript code with ESLint checks (Tier 2 overlay).",
+    "reviewer-model": "Audit domain algebra, closed ADTs, smart constructors, summary monoids, effect ADTs, and persisted/wire schema evolution.",
+    "reviewer-core": "Audit referential transparency, pure step(state, event) transitions, parametricity, stack safety, sequencing/fusion, and APOSD cohesion.",
+    "reviewer-edge": "Audit deep interfaces, boundary parsing, effect interpretation, D8 error boundaries, resource/concurrency/persistence safety, security checklist, and FFI seams.",
+    "reviewer-verify": "Audit test integrity/anti-gaming, mock-free literal core tests, effect-interpreter tests, algebraic laws, 1-worker deadlock/cleanup checks, D9 benchmarks, and comment hygiene.",
+    "reviewer-spec": "Audit diff adherence strictly against the branch blueprint or multi-box ticket Done-when criteria without mixing design/style smells.",
+    "reviewer-rust": "Audit Rust semantic ownership, cancellation safety, serde DTO boundaries, and unsafe soundness without repeating Tier 0 lints (Tier 2 overlay).",
+    "reviewer-python": "Audit Python semantic immutability, typing discipline, C-extension boundaries, asyncio TaskGroup, and test hygiene without repeating Tier 0 lints (Tier 2 overlay).",
+    "reviewer-ts-js": "Audit TypeScript/JavaScript semantic narrowing, async backpressure, Map serialization, ESM/CJS hygiene, and plain-JS safety without repeating Tier 0 lints (Tier 2 overlay).",
     "none": "Use the top-level role directly without a narrower sub-role.",
 }
 
 MODE_CRITERIA = {
     "single": "One focused specialist is sufficient; no multi-agent panel or parallel synthesis is needed.",
     "homogeneous": "Run N identical independent blind agents of ONE role or ONE same subtype (e.g., 3x analyst-measure, 3x ml-evaluate, or 3x experimenter) on the SAME prompt then synthesize (Parallel Synthesis) for high-variance single-objective judgment, PR defect hunting, or spec auditing.",
-    "heterogeneous": "Run N DIFFERENT complementary subtypes on orthogonal slices or epistemic duties (e.g., analyst-objective + analyst-measure + analyst-fit-check, or Set B+ builder-model/core/edge/verify, or analyst + ml + experimenter).",
+    "heterogeneous": "Run N DIFFERENT complementary subtypes on orthogonal slices or epistemic duties (e.g., analyst-objective + analyst-measure + analyst-fit-check, Set B+ builder-model/core/edge/verify, PR-adaptive reviewer-model/core/edge/verify/spec, or analyst + ml + experimenter).",
 }
 
-TIER2_LANGUAGE_OVERLAYS = {"builder-rust", "builder-python", "builder-ts-js"}
+BUILDER_LANGUAGE_OVERLAYS = {"builder-rust", "builder-python", "builder-ts-js"}
+REVIEWER_LANGUAGE_OVERLAYS = {"reviewer-rust", "reviewer-python", "reviewer-ts-js"}
+TIER2_LANGUAGE_OVERLAYS = BUILDER_LANGUAGE_OVERLAYS | REVIEWER_LANGUAGE_OVERLAYS
 
 TEAM_SIZE_CRITERIA = {
-    "1": "Single agent (routine or focused task).",
-    "2": "Two agents (e.g., analyst + experimenter handoff, or builder + adversarial verifier).",
-    "3": "Three agents (standard Parallel Synthesis panel or 3-part epistemic split).",
-    "4": "Four agents (Set B+ 4-seat builder split: model, core, edge, verify).",
+    "1": "Single agent (routine, tiny <150 LOC single-layer PR, or focused task).",
+    "2": "Two agents (e.g., analyst + experimenter handoff, builder + adversarial verifier, or 2-surface PR review).",
+    "3": "Three agents (standard Parallel Synthesis panel, 3-part epistemic split, or 3-surface PR review).",
+    "4": "Four agents (Set B+ 4-seat builder split or 4-surface PR review).",
+    "5": "Five agents (full Set B+ reviewer split: model, core, edge, verify + orthogonal spec).",
 }
 
 HETEROGENEOUS_SETS = {
@@ -91,7 +102,7 @@ HETEROGENEOUS_SETS = {
     "ml": ["ml-tune", "ml-fit", "ml-evaluate"],
     "experimenter": ["experimenter", "analyst", "ml"],
     "builder": ["builder-model", "builder-core", "builder-edge", "builder-verify"],
-    "reviewer": ["reviewer", "verify", "recon"],
+    "reviewer": ["reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify", "reviewer-spec"],
     "engineer": ["engineer", "analyst", "verify"],
 }
 
@@ -113,7 +124,7 @@ QUESTIONS = {
     },
     "team_size": {
         "type": "choice",
-        "instructions": "Pick the team size (1, 2, 3, or 4). Use 1 unless the request asks for a panel/team or clearly benefits from parallel synthesis or epistemic separation (4 for Set B+ builder split).",
+        "instructions": "Pick the team size (1, 2, 3, 4, or 5). Use 1 unless the request asks for a panel/team or clearly benefits from parallel synthesis or epistemic separation (4 for Set B+ builder split; PR-adaptive 1-5 for reviewer split).",
         "criteria": TEAM_SIZE_CRITERIA,
     },
 }
@@ -149,7 +160,7 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
         role = "ml"
     elif any(w in low for w in ("iid", "mle", "method of moments", "regression", "causal", "probability", "gaussian", "distribution", "statistic", "dataset", "loss formula", "noise")):
         role = "analyst"
-    elif any(w in low for w in ("review pr", "code review", "defect", "queue pr")):
+    elif any(w in low for w in ("review pr", "pr review", "code review", "review this", "review diff", "reviewer", "defect", "queue pr")):
         role = "reviewer"
     elif any(w in low for w in ("simplify", "cut steps", "reduce", "cycle time")):
         role = "engineer"
@@ -164,19 +175,21 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
     else:
         role = "none"
 
-    asks_panel = bool(re.search(r"\b(panel|team|swarm|synthesis|comms|groupchat|pair|two|three|four|set\s+b\+?)\b|\b[234](?:\s+|-)", low))
-    asks_diff = any(w in low for w in ("different", "heterogeneous", "split", "objective and measure", "analyst and ml", "pipeline", "set b", "model, core", "distinct"))
+    asks_panel = bool(re.search(r"\b(panel|team|swarm|synthesis|comms|groupchat|pair|two|three|four|five|set\s+b\+?)\b|\b[2345](?:\s+|-)", low))
+    asks_diff = any(w in low for w in ("different", "heterogeneous", "split", "objective and measure", "analyst and ml", "pipeline", "set b", "model, core", "distinct", "adaptive"))
 
     overlays: list[str] = []
-    if role == "builder":
+    if role in ("builder", "reviewer"):
+        prefix = role
         if "rust" in low or ".rs" in low:
-            overlays.append("builder-rust")
+            overlays.append(f"{prefix}-rust")
         if "python" in low or ".py" in low:
-            overlays.append("builder-python")
+            overlays.append(f"{prefix}-python")
         if any(w in low for w in ("typescript", "javascript", ".ts", ".js")):
-            overlays.append("builder-ts-js")
+            overlays.append(f"{prefix}-ts-js")
 
     subrole = "none"
+    selected_subroles: list[str] = []
     if role == "analyst":
         if any(w in low for w in ("loss", "objective", "formula", "scoring")):
             subrole = "analyst-objective"
@@ -204,13 +217,36 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
             subrole = "builder-verify"
         elif len(overlays) == 1:
             subrole = overlays[0]
+    elif role == "reviewer":
+        if any(w in low for w in ("schema", "adt", "monoid", "smart constructor", "domain algebra", "reviewer-model")):
+            selected_subroles.append("reviewer-model")
+        if any(w in low for w in ("referential transparency", "pure core", "step(state", "fusion", "transducer", "cohesion", "aposd", "reviewer-core")):
+            selected_subroles.append("reviewer-core")
+        if any(w in low for w in ("edge", "boundary", "persistence", "concurrency", "async", "auth", "secret", "ffi", "d8", "reviewer-edge")):
+            selected_subroles.append("reviewer-edge")
+        if any(w in low for w in ("test", "law", "deadlock", "benchmark", "anti-gaming", "comment hygiene", "reviewer-verify")):
+            selected_subroles.append("reviewer-verify")
+        if any(w in low for w in ("blueprint", "done when", "spec adherence", "scope creep", "reviewer-spec")):
+            selected_subroles.append("reviewer-spec")
+
+        if len(selected_subroles) == 1 and not asks_panel and not asks_diff:
+            subrole = selected_subroles[0]
+        elif len(selected_subroles) >= 2:
+            asks_diff = True
+        elif not asks_diff and not asks_panel and len(overlays) == 1:
+            subrole = overlays[0]
 
     if explicit_n is not None and explicit_n > 1:
         n = explicit_n
         mode = "heterogeneous" if asks_diff else "homogeneous"
-    elif asks_panel:
-        if (role == "builder" and asks_diff) or re.search(r"\b(?:four|set\s+b\+?)\b|\b4(?:\s+|-)", low):
-            n = 4
+    elif role == "reviewer" and len(selected_subroles) >= 2 and not re.search(r"\b(?:five|four|three|two|pair)\b|\b[2345](?:\s+|-)", low):
+        n = len(selected_subroles)
+        mode = "heterogeneous"
+    elif asks_panel or (role == "reviewer" and asks_diff):
+        if re.search(r"\bfive\b|\b5(?:\s+|-)", low):
+            n = 5
+        elif (role in ("builder", "reviewer") and asks_diff and not re.search(r"\b(?:two|three|pair)\b|\b[23](?:\s+|-)", low)) or re.search(r"\b(?:four|set\s+b\+?)\b|\b4(?:\s+|-)", low):
+            n = 5 if (role == "reviewer" and "spec" in low) else 4
         elif re.search(r"\b(?:two|pair)\b|\b2(?:\s+|-)", low):
             n = 2
         else:
@@ -228,7 +264,8 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
         subrole=subrole,
         mode=mode,
         n=n,
-        overlays=overlays if (role == "builder" and mode == "heterogeneous") else [],
+        overlays=overlays if (role in ("builder", "reviewer") and (mode == "heterogeneous" or (subrole != "none" and subrole not in TIER2_LANGUAGE_OVERLAYS))) else [],
+        selected_subroles=selected_subroles if (role == "reviewer" and mode == "heterogeneous" and len(selected_subroles) >= 2) else None,
         reason=reason,
     )
 
@@ -243,6 +280,7 @@ def build_output(
     mode: str,
     n: int,
     overlays: list[str] | None = None,
+    selected_subroles: list[str] | None = None,
     reason: str = "",
 ) -> dict:
     # Enforce role <-> subrole ownership so an independent Jev subrole pick cannot contradict role.
@@ -255,15 +293,15 @@ def build_output(
         subroles = [subrole] if subrole != "none" else ([role] if role != "none" else [])
         comms_protocol = "direct"
     elif mode == "heterogeneous":
-        pool = list(HETEROGENEOUS_SETS.get(role, [role, "recon", "verify"]))
-        if subrole in TIER2_LANGUAGE_OVERLAYS and role == "builder":
+        pool = list(selected_subroles) if selected_subroles else list(HETEROGENEOUS_SETS.get(role, [role, "recon", "verify"]))
+        if subrole in TIER2_LANGUAGE_OVERLAYS and role in ("builder", "reviewer"):
             if subrole not in active_overlays:
                 active_overlays.append(subrole)
         elif subrole != "none" and subrole not in pool:
             pool.insert(0, subrole)
         subroles = pool[:n]
         n = len(subroles)
-        comms_protocol = "blind-commit-then-1-round-comms"
+        comms_protocol = "blind-commit-then-evidence-gated-union" if role == "reviewer" else "blind-commit-then-1-round-comms"
     else:
         mode = "homogeneous"
         unit = subrole if subrole != "none" else role

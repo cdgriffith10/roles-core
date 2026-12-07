@@ -30,7 +30,7 @@ Inside any `microlab` study folder, deterministic `lab next <study> --json` is a
 ```
 * `mode = "single"` (`n = 1`): `comms_protocol = "direct"`.
 * `mode = "homogeneous"` (`n > 1`): $N$ identical blind runs of one role or one same subtype (e.g., `3x analyst-measure` or `3x experimenter`) $\to$ trace-level synthesizer (`comms_protocol = "blind-parallel-then-synthesize"`).
-* `mode = "heterogeneous"` (`n = 2..4`): $N$ distinct epistemic/functional sub-roles (e.g., `analyst-{objective,measure,fit-check}` or Set B+ `builder-{model,core,edge,verify}`, with any Tier 2 language overlays in `"overlays"` so they never evict a seat; `comms_protocol = "blind-commit-then-1-round-comms"`).
+* `mode = "heterogeneous"` (`n = 2..5`): $N$ distinct epistemic/functional sub-roles (e.g., `analyst-{objective,measure,fit-check}`, Set B+ `builder-{model,core,edge,verify}`, or PR-adaptive `reviewer-{model,core,edge,verify,spec}`, with any Tier 2 language overlays in `"overlays"` so they never evict a seat; `comms_protocol = "blind-commit-then-1-round-comms"` for build/research panels and `"blind-commit-then-evidence-gated-union"` for reviewer panels).
 
 ## Security & Fail-Safe Behavior
 * Credentials stay inside `~/.secrets/models.env` (`TYPESAFE_API_KEY`) and are injected per-call by `~/.claude/bin/withkeys models -- ...` inside `~/.claude/bin/jev-route`. Keys are never exported globally or printed.
