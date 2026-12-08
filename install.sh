@@ -117,8 +117,14 @@ echo "  - $CLAUDE_DIR/subroles/       (copy subroles/)"
 echo "  - $CLAUDE_DIR/hooks/          (copy hooks/*.py)"
 echo "  - $CLAUDE_DIR/bin/            (symlink bin/jev-route*, bin/grill-panel.py, docs/JEV-ROUTER.md, copy agy-roles-sync.py)"
 echo "  - $CLAUDE_DIR/lints/          (copy lints/)"
+echo "  - $CLAUDE_DIR/settings.json   (optional: register folder-env-guard.py on PreToolUse & UserPromptSubmit)"
 if [ "$GEMINI_ENABLED" = "yes" ] && [ -n "$GEMINI_DIR" ]; then
   echo "  - $GEMINI_DIR/config/plugins/drake-roles/ (sync Antigravity agents via bin/agy-roles-sync.py)"
+  if [ -f "$GEMINI_DIR/config/plugins/drake-os/hooks.json" ]; then
+    echo "  - $GEMINI_DIR/config/plugins/drake-os/ (optional: symlink folder_env_guard.py + register PreToolUse & PreInvocation)"
+  else
+    echo "  - $GEMINI_DIR/config/hooks.json (optional: register folder-env-guard on PreToolUse & PreInvocation)"
+  fi
 fi
 if [ -n "$VAULT_DIR" ]; then
   echo "  - $MANIFEST_PATH              (record optional plain-markdown vault: $VAULT_DIR)"
@@ -175,6 +181,150 @@ if [ "$GEMINI_ENABLED" = "yes" ] && [ -n "$GEMINI_DIR" ]; then
   python3 "$CLAUDE_DIR/bin/agy-roles-sync.py" \
     --src "$CLAUDE_DIR/agents" \
     --plugin-dir "$GEMINI_DIR/config/plugins/drake-roles"
+fi
+
+if confirm "Register folder-env-guard.py hooks in $CLAUDE_DIR/settings.json (and Antigravity hooks if enabled)?"; then
+  if [ "$CLAUDE_DIR" = "${HOME}/.claude" ]; then
+    CLAUDE_HOOK_CMD='python3 "$HOME/.claude/hooks/folder-env-guard.py"'
+  else
+    CLAUDE_HOOK_CMD="python3 \"$CLAUDE_DIR/hooks/folder-env-guard.py\""
+  fi
+
+  python3 - "$CLAUDE_DIR/settings.json" "$CLAUDE_HOOK_CMD" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+settings_path = Path(sys.argv[1])
+hook_cmd = sys.argv[2]
+
+data = {}
+if settings_path.is_file():
+    data = json.loads(settings_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit(f"{settings_path} must contain a JSON object")
+
+hooks = data.setdefault("hooks", {})
+if not isinstance(hooks, dict):
+    raise SystemExit(f"{settings_path} hooks must be a JSON object")
+
+def _has_guard(entries):
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        for h in item.get("hooks") or []:
+            if isinstance(h, dict) and "folder-env-guard.py" in str(h.get("command", "")):
+                return True
+    return False
+
+pre = hooks.setdefault("PreToolUse", [])
+if not _has_guard(pre):
+    pre.append({
+        "matcher": "Read|Edit|Write|MultiEdit|NotebookEdit|Glob|Grep|Bash|WebSearch|WebFetch",
+        "hooks": [{"type": "command", "command": hook_cmd, "timeout": 10}],
+    })
+
+ups = hooks.setdefault("UserPromptSubmit", [])
+if not _has_guard(ups):
+    ups.append({
+        "hooks": [{"type": "command", "command": hook_cmd, "timeout": 10}],
+    })
+
+settings_path.parent.mkdir(parents=True, exist_ok=True)
+settings_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+print(f"Registered folder-env-guard.py in {settings_path}")
+PY
+
+  if [ "$GEMINI_ENABLED" = "yes" ] && [ -n "$GEMINI_DIR" ]; then
+    DRAKE_OS_DIR="$GEMINI_DIR/config/plugins/drake-os"
+    if [ -f "$DRAKE_OS_DIR/hooks.json" ]; then
+      mkdir -p "$DRAKE_OS_DIR/scripts"
+      ln -sf "$REPO_DIR/hooks/folder-env-guard.py" "$DRAKE_OS_DIR/scripts/folder_env_guard.py"
+      python3 - "$DRAKE_OS_DIR/hooks.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+hooks_path = Path(sys.argv[1])
+data = json.loads(hooks_path.read_text(encoding="utf-8"))
+if not isinstance(data, dict):
+    raise SystemExit(f"{hooks_path} must contain a JSON object")
+
+plugin = data.setdefault("drake-os", {})
+cmd = "python3 ./scripts/folder_env_guard.py"
+
+pre = plugin.setdefault("PreToolUse", [])
+has_pre = any(
+    isinstance(item, dict)
+    and any(isinstance(h, dict) and "folder_env_guard.py" in str(h.get("command", "")) for h in (item.get("hooks") or []))
+    for item in pre
+)
+if not has_pre:
+    pre.append({
+        "matcher": "run_command|read_file|edit_file|write_file|search_web|read_url_content",
+        "hooks": [{"type": "command", "command": cmd, "timeout": 10}],
+    })
+
+pre_inv = plugin.setdefault("PreInvocation", [])
+has_inv = any(
+    isinstance(item, dict) and "folder_env_guard.py" in str(item.get("command", ""))
+    for item in pre_inv
+)
+if not has_inv:
+    pre_inv.append({
+        "type": "command",
+        "command": cmd,
+        "timeout": 10,
+    })
+
+hooks_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+print(f"Registered folder_env_guard.py in {hooks_path}")
+PY
+    else
+      python3 - "$GEMINI_DIR/config/hooks.json" "$CLAUDE_HOOK_CMD" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+hooks_path = Path(sys.argv[1])
+hook_cmd = sys.argv[2]
+data = {}
+if hooks_path.is_file():
+    data = json.loads(hooks_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit(f"{hooks_path} must contain a JSON object")
+
+plugin = data.setdefault("folder-env-guard", {})
+pre = plugin.setdefault("PreToolUse", [])
+has_pre = any(
+    isinstance(item, dict)
+    and any(isinstance(h, dict) and "folder-env-guard.py" in str(h.get("command", "")) for h in (item.get("hooks") or []))
+    for item in pre
+)
+if not has_pre:
+    pre.append({
+        "matcher": "run_command|read_file|edit_file|write_file|search_web|read_url_content",
+        "hooks": [{"type": "command", "command": hook_cmd, "timeout": 10}],
+    })
+
+pre_inv = plugin.setdefault("PreInvocation", [])
+has_inv = any(
+    isinstance(item, dict) and "folder-env-guard.py" in str(item.get("command", ""))
+    for item in pre_inv
+)
+if not has_inv:
+    pre_inv.append({
+        "type": "command",
+        "command": hook_cmd,
+        "timeout": 10,
+    })
+
+hooks_path.parent.mkdir(parents=True, exist_ok=True)
+hooks_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+print(f"Registered folder-env-guard in {hooks_path}")
+PY
+    fi
+  fi
 fi
 
 if [ -z "$VAULT_DIR" ] && [ "$ASSUME_YES" -eq 0 ]; then

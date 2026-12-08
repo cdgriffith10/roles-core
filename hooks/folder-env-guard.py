@@ -6,10 +6,11 @@ Reads `.agent-env.json` from $PWD (or nearest parent up to .git / $HOME) with 3 
   - vaults:   [] (default), list of plain-markdown vault paths (read-only by default; no intra-vault ACLs)
   - network:  "finder-only" (default), "none", or "open"
 
-If `.agent-env.json` is missing, enforces safe defaults (`cwd`, `[]`, `finder-only`) and
-emits a single first-run guidance message per session+root asking for the 3 axes.
-Subagents inherit the folder manifest and may only narrow permissions (`finder` stays
-zero-disk web-only; `reviewer-*` and read-only helpers stay read-only).
+If `.agent-env.json` is missing, passes through `fs_scope` while still enforcing role rules
+(`finder` zero-disk web-only; `reviewer-*` and read-only helpers read-only) and
+`network: "finder-only"`, and emits a single first-run guidance message per session+root.
+Scratch/artifact control-plane dirs and standard temp/testing dirs are exempt from `fs_scope`.
+Subagents inherit the folder manifest and may only narrow permissions.
 """
 import hashlib
 import json
@@ -22,6 +23,7 @@ from pathlib import Path
 
 MANIFEST_NAME = ".agent-env.json"
 DEFAULT_MANIFEST = {"fs_scope": "cwd", "vaults": [], "network": "finder-only"}
+TEMP_EXEMPT_DIRS = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
 
 FILE_READ_TOOLS = {"Read", "Glob", "Grep", "read_file"}
 FILE_WRITE_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit", "write_file", "edit_file"}
@@ -85,16 +87,43 @@ def _mark_first_run_once(session_id: str, root_dir: Path) -> bool:
 def _first_run_guidance(root_dir: Path) -> str:
     return (
         f"[folder-env-guard] No {MANIFEST_NAME} found in {root_dir} or its project root. "
-        f"Enforcing safe defaults: fs_scope=\"cwd\", vaults=[], network=\"finder-only\". "
-        f"To configure wider access, add {root_dir / MANIFEST_NAME} with the 3 axes "
-        f"(fs_scope, vaults, network)."
+        f"Passing through fs_scope while enforcing role rules and network=\"finder-only\". "
+        f"Add {root_dir / MANIFEST_NAME} (fs_scope, vaults, network) to enable per-folder "
+        f"fs_scope and vaults isolation."
     )
+
+
+def _real_path(raw: str | Path) -> Path:
+    return Path(os.path.realpath(os.path.expanduser(str(raw))))
+
+
+def _exempt_roots(artifact_dir: str = "") -> tuple[Path, ...]:
+    raw_roots: list[str | Path] = [
+        *TEMP_EXEMPT_DIRS,
+        tempfile.gettempdir(),
+        Path.home() / ".gemini" / "antigravity" / "brain",
+    ]
+    if artifact_dir.strip():
+        raw_roots.append(artifact_dir.strip())
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for item in raw_roots:
+        resolved = _real_path(item)
+        if resolved not in seen:
+            seen.add(resolved)
+            roots.append(resolved)
+    return tuple(roots)
+
+
+def _is_exempt_path(target: Path, artifact_dir: str = "") -> bool:
+    real_target = _real_path(target)
+    return any(_is_under(real_target, root) for root in _exempt_roots(artifact_dir))
 
 
 def find_manifest(cwd: Path) -> tuple[Path, dict, bool, str | None]:
     """Return (root_dir, raw_manifest, found, parse_error)."""
-    cur = cwd.resolve()
-    home = Path.home().resolve()
+    cur = _real_path(cwd)
+    home = _real_path(Path.home())
     while True:
         candidate = cur / MANIFEST_NAME
         if candidate.is_file():
@@ -108,7 +137,7 @@ def find_manifest(cwd: Path) -> tuple[Path, dict, bool, str | None]:
         if (cur / ".git").exists() or cur == home or cur.parent == cur:
             break
         cur = cur.parent
-    return cwd.resolve(), dict(DEFAULT_MANIFEST), False, None
+    return _real_path(cwd), dict(DEFAULT_MANIFEST), False, None
 
 
 def _resolve_path(raw: str, base: Path) -> Path:
@@ -116,10 +145,16 @@ def _resolve_path(raw: str, base: Path) -> Path:
     p = Path(expanded)
     if not p.is_absolute():
         p = base / p
-    return p.resolve()
+    return Path(os.path.realpath(str(p)))
 
 
-def normalize_manifest(root_dir: Path, raw: dict) -> dict:
+def normalize_manifest(
+    root_dir: Path,
+    raw: dict,
+    *,
+    found: bool = True,
+    artifact_dir: str = "",
+) -> dict:
     fs_raw = raw.get("fs_scope", "cwd")
     unrestricted = fs_raw == "unrestricted"
     extra_dirs: list[Path] = []
@@ -138,6 +173,8 @@ def normalize_manifest(root_dir: Path, raw: dict) -> dict:
     network = net_raw if net_raw in ("finder-only", "none", "open") else "finder-only"
     return {
         "root_dir": root_dir,
+        "found": found,
+        "artifact_dir": artifact_dir,
         "unrestricted": unrestricted,
         "extra_dirs": extra_dirs,
         "vaults": vaults,
@@ -217,7 +254,10 @@ def _check_path_access(
                 )
             return None, None
 
-    if policy["unrestricted"]:
+    if not policy["found"] or policy["unrestricted"]:
+        return None, None
+
+    if _is_exempt_path(target, policy["artifact_dir"]):
         return None, None
 
     if _is_under(target, policy["root_dir"]) or any(_is_under(target, d) for d in policy["extra_dirs"]):
@@ -388,14 +428,16 @@ def handle(payload: dict) -> tuple[str, dict | None]:
     if parse_err:
         return runtime, _out_block(runtime, "deny", f"folder-env-guard: {parse_err}")
 
-    tool_name = str(
-        (((payload.get("toolCall") or {}).get("name")) or payload.get("toolName") or "")
-        if runtime == "antigravity"
-        else (payload.get("tool_name") or "")
-    )
+    if runtime == "antigravity":
+        tc = payload.get("toolCall")
+        tc_name = tc.get("name") if isinstance(tc, dict) else None
+        tool_name = str(tc_name or payload.get("toolName") or "")
+    else:
+        tool_name = str(payload.get("tool_name") or "")
     tool_input = _extract_tool_input(payload, runtime)
 
-    policy = normalize_manifest(root_dir, raw_manifest)
+    artifact_dir = str(payload.get("artifactDirectoryPath") or "")
+    policy = normalize_manifest(root_dir, raw_manifest, found=found, artifact_dir=artifact_dir)
     role, is_subagent = _agent_role(payload)
     decision, reason = _evaluate_pre_tool(
         tool_name,
