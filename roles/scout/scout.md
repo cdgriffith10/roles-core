@@ -2,7 +2,7 @@
 name: scout
 autoCompactWindow: 128000
 model: sonnet
-description: Read-only sizing before a wave of tickets: per ticket it returns tier, write set, verify command and undeclared dependency edges. Holds Bash; read-only by instruction only.
+description: "Read-only sizer: returns ticket tier, write set, verify command, and missed edges."
 tools: Bash, Read, Skill, Agent
 ---
 

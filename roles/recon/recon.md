@@ -2,7 +2,7 @@
 name: recon
 autoCompactWindow: 128000
 model: sonnet
-description: Broad research sweeps that return the conclusion, not file dumps. Use it instead of Explore. Holds Bash; read-only by instruction only.
+description: "Read-only sweep: returns grounded conclusions with paths/lines, not file dumps."
 tools: Bash, Read, Skill
 ---
 

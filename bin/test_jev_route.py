@@ -1,4 +1,5 @@
 """Unit tests for ~/.claude/bin/jev-route.py."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -6,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("jev_route", Path(__file__).with_name("jev-route.py"))
 jev_route = importlib.util.module_from_spec(SPEC)
@@ -30,6 +32,15 @@ def fake_post(role="analyst", subrole="analyst-measure", mode="single", team_siz
 
 
 class TestJevRoute(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(
+            os.environ,
+            {"PYTEST_CURRENT_TEST": self.id()},
+            clear=False,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_single_subrole_from_jev(self):
         # fails if Jev single-agent routing drops role, subrole, or comms_protocol
         res = jev_route.route_request(
@@ -662,6 +673,194 @@ class TestJevRoute(unittest.TestCase):
             payload = json.loads(proc.stdout)
             self.assertEqual(payload["source"], "fallback")
             self.assertEqual(payload["role"], "finder")
+
+    def test_shadow_5q_sends_fifth_question_logs_jsonl_and_keeps_output_schema(self):
+        # fails if shadow-log mode alters stdout schema, skips 5th question, or drops log fields
+        self.assertEqual(len(jev_route.QUESTIONS), 4)
+        expected_keys = {
+            "source",
+            "model",
+            "latency_ms",
+            "role",
+            "subroles",
+            "mode",
+            "n",
+            "comms_protocol",
+            "reason",
+        }
+        seen_questions = []
+
+        def _post_5q(url, key, body, timeout_s):
+            seen_questions.append(body["questions"])
+            return 200, json.dumps({
+                "model": "jev-1.14.0",
+                "answers": {
+                    "role": {"choice": "builder"},
+                    "subrole": {"choice": "builder-python"},
+                    "mode": {"choice": "single"},
+                    "team_size": {"choice": "1"},
+                    "session_phase": {"choice": "grill"},
+                },
+            })
+
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "sub" / "jev5q_shadow.jsonl"
+            prompt = "Let us plan\nand design\n  a new cache layer for Python"
+            with mock.patch.dict(
+                os.environ,
+                {"JEV_SHADOW_5Q": "1", "JEV_SHADOW_LOG_PATH": str(log_path)},
+                clear=False,
+            ):
+                res = jev_route.route_request(prompt, api_key="test-key", post=_post_5q)
+
+            self.assertEqual(set(res.keys()), expected_keys)
+            self.assertNotIn("session_phase", res)
+            self.assertEqual(res["source"], "jev")
+            self.assertEqual(res["role"], "builder")
+            self.assertEqual(res["subroles"], ["builder-python"])
+            self.assertEqual(len(seen_questions), 1)
+            self.assertEqual(
+                set(seen_questions[0].keys()),
+                {"role", "subrole", "mode", "team_size", "session_phase"},
+            )
+            self.assertEqual(seen_questions[0]["session_phase"], jev_route.SESSION_PHASE_QUESTION)
+
+            lines = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            row = json.loads(lines[0])
+            self.assertEqual(row["session_phase"], "grill")
+            self.assertEqual(row["prompt_sha256"], hashlib.sha256(prompt.encode("utf-8")).hexdigest())
+            self.assertEqual(row["prompt_len"], len(prompt))
+            self.assertNotIn("\n", row["prompt_preview"])
+            self.assertEqual(row["prompt_preview"], "Let us plan and design a new cache layer for Python")
+            self.assertEqual(row["role"], "builder")
+            self.assertEqual(row["subroles"], ["builder-python"])
+            self.assertEqual(row["mode"], "single")
+            self.assertEqual(row["n"], 1)
+            self.assertEqual(row["model"], "jev-1.14.0")
+            self.assertEqual(row["source"], "jev")
+            self.assertEqual(row["caller"], "user_cli")
+            self.assertIn("timestamp_utc", row)
+            self.assertIsInstance(row["latency_ms"], int)
+
+    def test_shadow_5q_default_enabled_outside_pytest_and_opt_out(self):
+        # fails if real CLI defaults shadow mode off or JEV_SHADOW_5Q=0 fails to disable it
+        clean_env = {
+            k: v for k, v in os.environ.items() if k not in {"PYTEST_CURRENT_TEST", "JEV_SHADOW_5Q"}
+        }
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            self.assertTrue(jev_route._shadow_5q_enabled())
+
+        with mock.patch.dict(os.environ, {"JEV_SHADOW_5Q": "0"}, clear=False):
+            self.assertFalse(jev_route._shadow_5q_enabled())
+            with tempfile.TemporaryDirectory() as td:
+                log_path = Path(td) / "shadow.jsonl"
+                with mock.patch.dict(os.environ, {"JEV_SHADOW_LOG_PATH": str(log_path)}, clear=False):
+                    res = jev_route.route_request(
+                        "Estimate s2",
+                        api_key="test-key",
+                        post=fake_post("analyst", "analyst-measure", "single", "1"),
+                    )
+                self.assertEqual(res["role"], "analyst")
+                self.assertFalse(log_path.exists())
+
+    def test_shadow_5q_four_choice_backwards_compat_and_invalid_fifth_choice(self):
+        # fails if 4-choice Jev response or invalid session_phase breaks Q1-Q4 routing
+        def _post_invalid_5th(url, key, body, timeout_s):
+            return 200, json.dumps({
+                "model": "jev-1.14.0",
+                "answers": {
+                    "role": {"choice": "analyst"},
+                    "subrole": {"choice": "analyst-measure"},
+                    "mode": {"choice": "single"},
+                    "team_size": {"choice": "1"},
+                    "session_phase": {"choice": "invalid_phase"},
+                },
+            })
+
+        def _post_4_only(url, key, body, timeout_s):
+            return 200, json.dumps({
+                "model": "jev-1.14.0",
+                "answers": {
+                    "role": {"choice": "finder"},
+                    "subrole": {"choice": "none"},
+                    "mode": {"choice": "single"},
+                    "team_size": {"choice": "1"},
+                },
+            })
+
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "shadow.jsonl"
+            with mock.patch.dict(
+                os.environ,
+                {"JEV_SHADOW_5Q": "1", "JEV_SHADOW_LOG_PATH": str(log_path)},
+                clear=False,
+            ):
+                res4 = jev_route.route_request("Search web", api_key="test-key", post=_post_4_only)
+                res_bad = jev_route.route_request("Estimate noise", api_key="test-key", post=_post_invalid_5th)
+
+            self.assertEqual(res4["role"], "finder")
+            self.assertEqual(res_bad["role"], "analyst")
+            rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(rows), 2)
+            self.assertIsNone(rows[0]["session_phase"])
+            self.assertIsNone(rows[1]["session_phase"])
+
+    def test_shadow_5q_secret_withholding_fallback_and_unwritable_path(self):
+        # fails if secrets/fallbacks are logged or unwritable shadow path breaks routing
+        with tempfile.TemporaryDirectory() as td:
+            log_path = Path(td) / "shadow.jsonl"
+            with mock.patch.dict(
+                os.environ,
+                {"JEV_SHADOW_5Q": "1", "JEV_SHADOW_LOG_PATH": str(log_path)},
+                clear=False,
+            ):
+                sec = jev_route.route_request(
+                    "Use sk-abcdefghijklmnopqrstuvwxyz123456 for analyst task",
+                    api_key="test-key",
+                )
+                self.assertEqual(sec["reason"], "secret_withheld")
+                fb = jev_route.route_request("Build ticket", api_key="")
+                self.assertEqual(fb["source"], "fallback")
+                # Direct guard check
+                jev_route._append_shadow_log(
+                    request_text="token sk-abcdefghijklmnopqrstuvwxyz123456",
+                    out={"source": "jev", "role": "builder", "subroles": ["builder"], "mode": "single", "n": 1, "model": "x", "latency_ms": 1},
+                    session_phase="execute",
+                )
+            self.assertFalse(log_path.exists())
+
+        def _post_ok(url, key, body, timeout_s):
+            return 200, json.dumps({
+                "model": "jev-1.14.0",
+                "answers": {
+                    "role": {"choice": "builder"},
+                    "subrole": {"choice": "none"},
+                    "mode": {"choice": "single"},
+                    "team_size": {"choice": "1"},
+                    "session_phase": {"choice": "execute"},
+                },
+            })
+
+        with mock.patch.dict(
+            os.environ,
+            {"JEV_SHADOW_5Q": "1", "JEV_SHADOW_LOG_PATH": "/dev/null/impossible_dir/shadow.jsonl"},
+            clear=False,
+        ):
+            res = jev_route.route_request("Fix typo in README", api_key="test-key", post=_post_ok)
+        self.assertEqual(res["source"], "jev")
+        self.assertEqual(res["role"], "builder")
+
+    def test_shadow_5q_caller_detection_for_subagent_hook(self):
+        # fails if subagent_hook caller tag is not detected from env or parent process
+        with mock.patch.dict(os.environ, {"JEV_CALLER": "subagent_hook"}, clear=False):
+            self.assertEqual(jev_route._detect_caller("anything"), "subagent_hook")
+
+        clean_env = {k: v for k, v in os.environ.items() if k != "JEV_CALLER"}
+        fake_ps = mock.Mock(returncode=0, stdout="python3 ./scripts/jev_router_hook.py")
+        with mock.patch.dict(os.environ, clean_env, clear=True):
+            with mock.patch.object(jev_route.subprocess, "run", return_value=fake_ps):
+                self.assertEqual(jev_route._detect_caller("Codebase Researcher: sweep files"), "subagent_hook")
 
 
 if __name__ == "__main__":

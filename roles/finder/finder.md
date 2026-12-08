@@ -1,7 +1,7 @@
 ---
 name: finder
 model: sonnet
-description: Searches public web sources for one named question from any core role or scout and returns what it found with URLs. Pinned to model: sonnet (Carbon/Sonnet tier); holds WebSearch and WebFetch only (zero Read, Write, Bash, or vault).
+description: "Web search (WebSearch/WebFetch only, zero disk) for one question; returns cited URLs."
 tools: WebSearch, WebFetch
 ---
 

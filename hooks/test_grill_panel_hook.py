@@ -1290,6 +1290,46 @@ class TestClaudeCodeHook(unittest.TestCase):
             _, out_asked, _ = run_hook(stop_payload, state_path=st, extra_env=env)
             self.assertIsNone(out_asked)
 
+    def test_protocol_reminder_injects_handoff_skill_pointer_for_main_only(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            handoff_skill = Path(td) / "grill-handoff" / "SKILL.md"
+            handoff_skill.parent.mkdir(parents=True)
+            handoff_skill.write_text("# Grill Handoff\n", encoding="utf-8")
+            env = {
+                "GRILL_JEV_DISABLED": "1",
+                "GRILL_HANDOFF_SKILL": str(handoff_skill),
+            }
+            rc, out_main, err = run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "c-handoff-main",
+                    "artifactDirectoryPath": td,
+                    "lastUserInput": "/grill-me on the architecture",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(rc, 0, msg=err)
+            assert out_main is not None
+            msg = out_main["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn(str(handoff_skill), msg)
+            self.assertLessEqual(len(msg), 3500)
+
+            # Subagent stays noop and receives no reminder
+            rc, out_sub, err = run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "c-handoff-sub",
+                    "artifactDirectoryPath": td,
+                    "lastUserInput": "[Message] timestamp=2026-12-08T23:00:00Z sender=c-handoff-main content=/grill-me on the architecture",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out_sub, {})
+
 
 if __name__ == "__main__":
     unittest.main()

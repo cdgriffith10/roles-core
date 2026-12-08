@@ -313,6 +313,11 @@ python3 bin/grill-panel.py next-round --state grill_state.json
 
 ## Setup on Your Own Machine
 
+> **Multi-Runtime Posture:** Agent setups here span **Claude Code**, **Antigravity (Gemini)**, and **OpenAI / Codex** — do not assume one runtime's tuning or config applies unchanged to another.
+> - **Claude Code:** Already relatively optimal on starting token count via explicit role skill paths and `disable-model-invocation: true`.
+> - **Antigravity (Gemini):** Matches that low starting-token posture (global auto-plugged skills muted via `disable-model-invocation: true`, compressed `<subagents>` descriptions, `INDEX.md` skill pointers for heavy roles, subagent-quiet `folder-env-guard.py`, Main-only `grill-handoff` pointer, and folder-scoped `AGENTS.md` / `.agent-env.json`).
+> - **OpenAI / Codex:** Acknowledged as a distinct runtime target not yet configured or token-tuned here (do not assume Claude/Antigravity configs apply unchanged to OpenAI).
+
 ### 1. Run the portable installer (or clone and install manually for Claude Code)
 ```bash
 git clone https://github.com/cdgriffith10/roles-core.git

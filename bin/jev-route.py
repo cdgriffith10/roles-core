@@ -24,18 +24,24 @@ is unreachable, unconfigured, or exceeds timeout_s (default 5s per microlab SPEC
 falls back deterministically without failing.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 DEFAULT_URL = "https://api.typesafe.ai/v1/systemone"
 DEFAULT_MODEL = "jev-1.14.0"
 DEFAULT_TIMEOUT_S = 5.0
 KEY_ENV = "TYPESAFE_API_KEY"
+DEFAULT_SHADOW_LOG_PATH = os.path.expanduser(
+    "~/Desktop/experiments/2026-12-07-comms-plan-grill-routing/shadow_log/jev5q_shadow.jsonl"
+)
 
 SECRET_TOKEN_RX = re.compile(
     r"\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b"
@@ -136,6 +142,109 @@ QUESTIONS = {
         "criteria": TEAM_SIZE_CRITERIA,
     },
 }
+
+SESSION_PHASE_CRITERIA = {
+    "grill": (
+        "User asks to plan, design, architect, spec, scope, brainstorm, grill, "
+        "compare approaches, or outlines a multi-step goal with unsettled decisions "
+        "(including /plan or 'let us plan ...')."
+    ),
+    "execute": (
+        "User requests concrete execution against an already-frozen GOAL.md, "
+        "verified ticket/blueprint, explicit CLI/lab stage, or narrow bugfix with "
+        "unambiguous acceptance criteria."
+    ),
+    "direct_qa": (
+        "Single-turn factual question, file/status lookup, count, or explanation "
+        "requiring neither a grilling session nor multi-seat execution."
+    ),
+}
+
+SESSION_PHASE_QUESTION = {
+    "type": "choice",
+    "instructions": (
+        "Classify whether this request needs an interactive grilling/scoping session "
+        "before execution, is ready to execute immediately against settled requirements, "
+        "or is a direct single-turn Q&A/lookup."
+    ),
+    "criteria": SESSION_PHASE_CRITERIA,
+}
+
+
+def _shadow_5q_enabled() -> bool:
+    raw = os.environ.get("JEV_SHADOW_5Q")
+    if raw is not None and raw.strip() != "":
+        return raw.strip().lower() not in {"0", "false", "no", "off"}
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    return True
+
+
+def _detect_caller(request_text: str) -> str:
+    env_caller = os.environ.get("JEV_CALLER", "").strip()
+    if env_caller == "subagent_hook":
+        return "subagent_hook"
+    if env_caller:
+        return env_caller
+    try:
+        proc = subprocess.run(
+            ["ps", "-o", "args=", "-p", str(os.getppid())],
+            capture_output=True,
+            text=True,
+            timeout=0.5,
+            check=False,
+        )
+        if proc.returncode == 0 and "jev_router_hook" in (proc.stdout or ""):
+            return "subagent_hook"
+    except Exception:
+        pass
+    if re.search(r"^(?:\[Message\]\s+timestamp=|SUB-GOAL\s*\(SG-\d+\))", (request_text or "").lstrip()):
+        return "subagent_hook"
+    return "user_cli"
+
+
+def _append_shadow_log(
+    *,
+    request_text: str,
+    out: dict,
+    session_phase: str | None,
+) -> None:
+    try:
+        if out.get("source") != "jev":
+            return
+        if has_secret(request_text):
+            return
+        env_log_path = os.environ.get("JEV_SHADOW_LOG_PATH", "").strip()
+        if os.environ.get("PYTEST_CURRENT_TEST") and not env_log_path:
+            return
+        log_path = os.path.expanduser(env_log_path or DEFAULT_SHADOW_LOG_PATH)
+        parent_dir = os.path.dirname(log_path)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        collapsed = re.sub(r"\s+", " ", request_text or "").strip()[:240]
+        record = {
+            "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "prompt_sha256": hashlib.sha256((request_text or "").encode("utf-8", "replace")).hexdigest(),
+            "prompt_preview": collapsed,
+            "prompt_len": len(request_text or ""),
+            "session_phase": session_phase,
+            "role": out.get("role"),
+            "subroles": out.get("subroles"),
+            "mode": out.get("mode"),
+            "n": out.get("n"),
+            "model": out.get("model"),
+            "latency_ms": out.get("latency_ms"),
+            "source": out.get("source"),
+            "caller": _detect_caller(request_text),
+        }
+        line = (json.dumps(record, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+        fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+    except Exception:
+        pass
 
 
 def has_secret(text: str) -> bool:
@@ -438,10 +547,12 @@ def route_request(
     if not key:
         return fallback_route(request_text, explicit_n, reason="not_configured")
 
+    shadow_enabled = _shadow_5q_enabled()
+    questions = {**QUESTIONS, "session_phase": SESSION_PHASE_QUESTION} if shadow_enabled else QUESTIONS
     body = {
         "state": request_text,
         "model": model,
-        "questions": QUESTIONS,
+        "questions": questions,
     }
     t0 = time.monotonic()
     try:
@@ -465,7 +576,15 @@ def route_request(
     except (ValueError, KeyError, TypeError) as exc:
         return fallback_route(request_text, explicit_n, reason=f"bad_reply:{type(exc).__name__}")
 
-    return build_output(
+    session_phase: str | None = None
+    if shadow_enabled:
+        sp_entry = answers.get("session_phase")
+        if isinstance(sp_entry, dict):
+            sp_choice = sp_entry.get("choice")
+            if sp_choice in SESSION_PHASE_CRITERIA:
+                session_phase = sp_choice
+
+    out = build_output(
         source="jev",
         model=payload.get("model") or model,
         latency_ms=latency_ms,
@@ -476,6 +595,13 @@ def route_request(
         reason="",
         request_text=request_text,
     )
+    if shadow_enabled:
+        _append_shadow_log(
+            request_text=request_text,
+            out=out,
+            session_phase=session_phase,
+        )
+    return out
 
 
 def print_table() -> None:

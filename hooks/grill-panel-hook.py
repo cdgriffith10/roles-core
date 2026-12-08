@@ -108,6 +108,20 @@ def find_grill_panel_script() -> Path | None:
     return None
 
 
+def find_grill_handoff_skill() -> Path | None:
+    candidates: list[Path] = []
+    env_path = os.environ.get("GRILL_HANDOFF_SKILL", "").strip()
+    if env_path:
+        candidates.append(Path(env_path).expanduser())
+    candidates.append(Path(__file__).parent.parent / "skills" / "grill-handoff" / "SKILL.md")
+    candidates.append(Path.home() / ".gemini" / "config" / "plugins" / "drake-os" / "skills" / "grill-handoff" / "SKILL.md")
+    candidates.append(Path.home() / ".claude" / "skills" / "grill-handoff" / "SKILL.md")
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
 def load_grill_panel_module() -> tuple[ModuleType | None, Path | None]:
     script_path = find_grill_panel_script()
     if script_path is None:
@@ -395,6 +409,11 @@ def _build_protocol_reminder(
                 "- Strict double-blind invariant: blind subagents receive ONLY bare question stems + material paths (ZERO options, ZERO `(Recommended)`, ZERO `➡️`, ZERO recommendations, ZERO Drake answers). Never leak blind panel answers into questions shown to Drake.",
                 f"- Reveal AFTER Drake answers: record answers and run `{cli} reveal --state {state_path} --round {k}` before `{cli} next-round`.",
             ]
+        )
+    handoff_skill = find_grill_handoff_skill()
+    if handoff_skill is not None:
+        lines.append(
+            f"- Handoff on settle: if grilling crossed >=1 compaction or heavy bloat before execution, read `{handoff_skill}`."
         )
     return "\n".join(lines)
 

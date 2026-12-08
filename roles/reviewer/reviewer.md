@@ -2,7 +2,7 @@
 name: reviewer
 autoCompactWindow: 128000
 model: sonnet
-description: "Post-PR reviewer. Takes one builder hand-back, opens its PR, queues it and hands it to the Factory. Runs as the main thread (`claude -p --agent reviewer`), one PR per run, because pr-flow lets only the main thread open PRs and add the queue label. Reviews code only on Drake's request. Never fixes, merges, approves or deploys."
+description: "Post-PR reviewer: opens/queues PRs; reviews only on Drake's request (no fix/merge)."
 tools: Bash, Read, Write, Agent
 ---
 

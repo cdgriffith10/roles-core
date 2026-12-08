@@ -20,6 +20,7 @@ import shlex
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit
 
 MANIFEST_NAME = ".agent-env.json"
 DEFAULT_MANIFEST = {"fs_scope": "cwd", "vaults": [], "network": "finder-only"}
@@ -32,7 +33,28 @@ SHELL_TOOLS = {"Bash", "run_command"}
 
 READ_ONLY_HELPER_ROLES = {"recon", "scout", "verify", "librarian"}
 OUTBOUND_NET_CMDS = {"curl", "wget", "nc", "ncat", "ssh", "scp", "rsync"}
+SSH_NET_CMDS = {"ssh", "scp", "rsync"}
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1", "[::1]")
+STUDIO_HOSTS = ("studio", "christophers-mac-studio", "christophers-mac-studio.local")
+SSH_ARG_FLAGS = {
+    "-B", "-b", "-c", "-D", "-E", "-e", "-F", "-I", "-i", "-J",
+    "-L", "-l", "-m", "-O", "-o", "-p", "-Q", "-R", "-S", "-W", "-w",
+}
+SCP_ARG_FLAGS = {"-c", "-F", "-i", "-J", "-l", "-o", "-P", "-S"}
+RSYNC_ARG_FLAGS = {
+    "-e", "--rsh", "--config", "--password-file", "--bwlimit",
+    "--exclude", "--exclude-from", "--include", "--include-from", "--files-from",
+    "--log-file", "--out-format", "--port", "--address", "--sockopts", "--iconv",
+    "--chmod", "--chown", "--usermap", "--groupmap", "--compare-dest",
+    "--copy-dest", "--link-dest", "--backup-dir", "--suffix", "--partial-dir",
+    "--temp-dir", "--delay-updates", "--max-size", "--min-size",
+    "--modify-window", "--timeout", "--contimeout", "--info", "--debug",
+    "--filter", "-f", "-T",
+}
+SHELL_SEPARATORS = {";", "&", "&&", "|", "||", "\n"}
+SHELL_WRAPPERS = {"command", "exec", "nohup", "time"}
+SHELL_INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh"}
+ENV_ASSIGN_RX = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SAFE_SYSTEM_PREFIXES = (
     "/bin/",
     "/usr/bin/",
@@ -48,6 +70,14 @@ SAFE_SYSTEM_PREFIXES = (
 )
 PATH_KEYS = ("file_path", "path", "Path", "directory", "TargetFile", "SearchPath", "notebook_path")
 URL_HOST_RX = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:]+)")
+_SYS_MSG_WRAPPER_RX = re.compile(r"<SYSTEM_MESSAGE>\s*(.*?)\s*</SYSTEM_MESSAGE>", re.S)
+_MSG_CONTENT_RX = re.compile(r"\[Message\][^\n]*?\bcontent=(.*)", re.S)
+_SENDER_RX = re.compile(r"\bsender=([A-Za-z0-9_.-]+)")
+_SUBGOAL_TAG_RX = re.compile(r"\[subgoal:\s*(SG-\d+[a-z]?)\s*\]", re.IGNORECASE)
+_GOAL_ROLE_RX = re.compile(r"^Role:\s*([A-Za-z0-9_-]+)\s*(?:\||$)", re.IGNORECASE)
+_SUBAGENT_MSG_RX = re.compile(
+    r"(?is)(?:^\s*(?:<SYSTEM_MESSAGE>\s*)?\[Message\]|\[Message\]\s+timestamp=|\[Message\][^\n]*\bsender=|\bSUB-GOAL\s*\(SG-\d+\))"
+)
 
 
 def detect_runtime(payload: dict) -> str:
@@ -182,17 +212,230 @@ def normalize_manifest(
     }
 
 
+def _safe_cid(cid: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]", "_", cid or "unknown")
+    return cleaned[:96] or "unknown"
+
+
+def _drake_os_state_dir() -> Path:
+    override = os.environ.get("DRAKE_OS_STATE_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    cfg_path = Path.home() / ".gemini" / "config" / "plugins" / "drake-os" / "config.json"
+    if cfg_path.is_file():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(cfg, dict):
+                mem = cfg.get("memory") if isinstance(cfg.get("memory"), dict) else {}
+                raw = str(mem.get("stateDir") or cfg.get("stateDir") or "").strip()
+                if raw:
+                    return Path(os.path.expanduser(raw))
+        except (OSError, ValueError):
+            pass
+    return Path.home() / ".gemini" / "state" / "drake-os"
+
+
+def _read_drake_os_state(cid: str) -> dict:
+    if not cid:
+        return {}
+    st_path = _drake_os_state_dir() / f"{_safe_cid(cid)}.state.json"
+    if not st_path.is_file():
+        return {}
+    try:
+        loaded = json.loads(st_path.read_text(encoding="utf-8", errors="replace"))
+        return loaded if isinstance(loaded, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _full_transcript_path(tp: str) -> str:
+    if not tp:
+        return ""
+    p = Path(tp)
+    if p.name == "transcript.jsonl":
+        full = p.with_name("transcript_full.jsonl")
+        if full.is_file():
+            return str(full)
+    return tp
+
+
+def _extract_sender_and_body(text: str) -> tuple[str, str]:
+    m_wrap = _SYS_MSG_WRAPPER_RX.search(text)
+    inner = m_wrap.group(1) if m_wrap else text
+    m_sender = _SENDER_RX.search(inner[:400])
+    parent_cid = m_sender.group(1).strip() if m_sender else ""
+    m_msg = _MSG_CONTENT_RX.search(inner)
+    body = (m_msg.group(1) if m_msg else inner).strip()
+    return parent_cid, body
+
+
+def _inspect_transcript(tp: str) -> tuple[bool | None, str, str]:
+    path = _full_transcript_path(tp)
+    if not path or not os.path.isfile(path):
+        return None, "", ""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for _ in range(200):
+                line = f.readline()
+                if not line:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                src = str(row.get("source") or "").upper()
+                typ = str(row.get("type") or "").upper()
+                if src == "SYSTEM_SDK":
+                    continue
+                if src == "USER_EXPLICIT" or typ == "USER_INPUT":
+                    return False, "", ""
+                if src == "SYSTEM" and typ == "SYSTEM_MESSAGE":
+                    raw = str(row.get("content") or "")
+                    _, body = _extract_sender_and_body(raw)
+                    return True, raw, body
+    except OSError:
+        return None, "", ""
+    return None, "", ""
+
+
+def _lookup_parent_scratch(parent_cid: str) -> Path | None:
+    if not parent_cid:
+        return None
+    idx_path = _drake_os_state_dir() / "scratch_index.json"
+    if idx_path.is_file():
+        try:
+            data = json.loads(idx_path.read_text(encoding="utf-8", errors="replace"))
+            val = data.get(parent_cid) if isinstance(data, dict) else None
+            if isinstance(val, str) and val:
+                return Path(os.path.expanduser(val))
+        except (OSError, ValueError):
+            pass
+    for base in (".gemini/antigravity-cli", ".gemini/antigravity"):
+        candidate = Path.home() / base / "brain" / parent_cid / "scratch"
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
+def _role_from_dispatch_packet(cid: str, msg_text: str) -> str:
+    parent_cid, brief_body = _extract_sender_and_body(msg_text)
+    if not parent_cid or (cid and parent_cid == cid):
+        return ""
+    parent_scratch = _lookup_parent_scratch(parent_cid)
+    packets_dir = (parent_scratch / "subgoals") if parent_scratch else None
+    if not packets_dir or not packets_dir.is_dir():
+        return ""
+    m_sg = _SUBGOAL_TAG_RX.search(brief_body)
+    sg_id = m_sg.group(1).strip().upper() if m_sg else ""
+    norm = re.sub(r"\s+", " ", brief_body.strip())
+    body_hash = hashlib.sha256(norm.encode("utf-8", errors="replace")).hexdigest() if norm else ""
+    for p in packets_dir.glob("*.json"):
+        try:
+            pkt = json.loads(p.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(pkt, dict):
+            continue
+        claimed_by = str(pkt.get("claimed_by") or "")
+        if claimed_by:
+            matched = bool(cid and claimed_by == cid)
+        else:
+            matched = bool(
+                (sg_id and str(pkt.get("subgoal_id") or "").upper() == sg_id)
+                or (body_hash and str(pkt.get("prompt_hash") or "") == body_hash)
+            )
+        if matched:
+            pkt_role = str(pkt.get("role") or "").strip().lower()
+            if pkt_role and pkt_role != "auto":
+                return pkt_role
+    return ""
+
+
+def _role_from_goal(artifact_dir: str, cid: str) -> str:
+    if artifact_dir.strip():
+        goal_p = Path(os.path.expanduser(artifact_dir.strip())) / "scratch" / "GOAL.md"
+    elif cid:
+        goal_p = _drake_os_state_dir() / "scratch" / _safe_cid(cid) / "GOAL.md"
+    else:
+        return ""
+    if not goal_p.is_file():
+        return ""
+    try:
+        goal_lines = goal_p.read_text(encoding="utf-8", errors="replace").splitlines()[:6]
+    except OSError:
+        return ""
+    for line in goal_lines:
+        m = _GOAL_ROLE_RX.match(line.strip())
+        if m:
+            role = m.group(1).strip().lower()
+            return role if role and role != "auto" else ""
+    return ""
+
+
 def _agent_role(payload: dict) -> tuple[str, bool]:
-    role = (
+    explicit_role = str(
         payload.get("agent_type")
         or payload.get("agentRole")
         or payload.get("subagentRole")
+        or payload.get("subagentType")
+        or payload.get("role")
         or os.environ.get("DRAKE_OS_ROLE")
         or ""
+    ).strip().lower()
+    has_explicit_sub = bool(
+        payload.get("agent_id")
+        or payload.get("isSubagent")
+        or payload.get("is_subagent")
+        or explicit_role
     )
-    cleaned = str(role).strip().lower()
-    is_subagent = bool(payload.get("agent_id") or cleaned)
-    return cleaned, is_subagent
+
+    cid = str(payload.get("conversationId") or payload.get("session_id") or "")
+    tp = str(payload.get("transcriptPath") or payload.get("transcript_path") or "")
+    art_dir = str(payload.get("artifactDirectoryPath") or "")
+
+    st = _read_drake_os_state(cid)
+    depth_val = st.get("depth")
+    has_int_depth = isinstance(depth_val, int) and not isinstance(depth_val, bool)
+    st_sub = bool(st.get("subagent_booted")) or (has_int_depth and depth_val > 0)
+    st_is_main = has_int_depth and depth_val == 0 and not st.get("subagent_booted")
+
+    tp_is_sub, raw_msg, _ = _inspect_transcript(tp)
+    raw_input = str(payload.get("lastUserInput") or payload.get("prompt") or "")
+    msg_is_sub = bool(raw_input and _SUBAGENT_MSG_RX.search(raw_input[:800]))
+    if has_explicit_sub or st_sub:
+        is_subagent = True
+    elif st_is_main or tp_is_sub is False:
+        is_subagent = False
+    elif tp_is_sub is True or msg_is_sub:
+        is_subagent = True
+    else:
+        is_subagent = False
+
+    if not is_subagent:
+        return "", False
+
+    if explicit_role:
+        return explicit_role, True
+
+    st_role = str(st.get("role") or "").strip().lower()
+    if st_role and st_role != "auto":
+        return st_role, True
+
+    if raw_msg:
+        pkt_role = _role_from_dispatch_packet(cid, raw_msg)
+        if pkt_role:
+            return pkt_role, True
+
+    goal_role = _role_from_goal(art_dir, cid)
+    if goal_role:
+        return goal_role, True
+
+    return "", True
 
 
 def _is_read_only_role(role: str) -> bool:
@@ -284,12 +527,243 @@ def _check_web_tool(policy: dict, role: str) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _extract_host(token: str) -> str:
+    if URL_HOST_RX.match(token):
+        try:
+            return (urlsplit(token).hostname or "").lower()
+        except ValueError:
+            return ""
+    if token.startswith("[") and "]" in token:
+        return token[: token.index("]") + 1].lower()
+    if "@" in token:
+        before_colon = token.split(":", 1)[0]
+        if "@" in before_colon:
+            after_at = before_colon.split("@", 1)[1]
+            if after_at.startswith("[") and "]" in token:
+                return token[token.index("[") : token.index("]") + 1].lower()
+            return after_at.lower()
+    return token.split(":", 1)[0].lower()
+
+
+def _is_allowed_target(token: str, allowed_hosts: tuple[str, ...]) -> bool:
+    host = _extract_host(token)
+    return bool(host) and host in allowed_hosts
+
+
 def _is_local_target(token: str) -> bool:
-    match = URL_HOST_RX.match(token)
-    if match:
-        return match.group(1).lower() in LOCAL_HOSTS
-    host = token.split("@", 1)[-1].split(":", 1)[0].lower()
-    return host in LOCAL_HOSTS
+    return _is_allowed_target(token, LOCAL_HOSTS)
+
+
+def _is_remote_copy_target(token: str) -> bool:
+    if URL_HOST_RX.match(token):
+        return True
+    if token.startswith("[") and "]:" in token:
+        return True
+    if ":" in token:
+        before_colon = token.split(":", 1)[0]
+        if before_colon and "/" not in before_colon:
+            return True
+    return False
+
+
+def _split_shell_segments(cmd: str) -> list[list[str]]:
+    try:
+        lexer = shlex.shlex(cmd, posix=True, punctuation_chars=";&|\n")
+        lexer.whitespace_split = True
+        tokens = list(lexer)
+    except ValueError:
+        tokens = cmd.split()
+
+    segments: list[list[str]] = []
+    cur: list[str] = []
+    for tok in tokens:
+        if tok in SHELL_SEPARATORS:
+            if cur:
+                segments.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segments.append(cur)
+    return segments
+
+
+def _strip_command_prefixes(tokens: list[str]) -> list[str]:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if ENV_ASSIGN_RX.match(tok):
+            idx += 1
+            continue
+        base = os.path.basename(tok)
+        if base in SHELL_WRAPPERS:
+            idx += 1
+            continue
+        if base == "env":
+            idx += 1
+            while idx < len(tokens) and (tokens[idx].startswith("-") or ENV_ASSIGN_RX.match(tokens[idx])):
+                if tokens[idx] in ("-u", "-C"):
+                    idx += 2
+                else:
+                    idx += 1
+            continue
+        break
+    return tokens[idx:]
+
+
+def _net_block(cmd_name: str, net: str) -> tuple[str, str]:
+    return (
+        "deny" if net == "none" else "ask",
+        f"folder-env-guard: outbound network command '{cmd_name}' is blocked "
+        f"under network='{net}' in .agent-env.json; delegate public web lookups to finder.",
+    )
+
+
+def _validate_ssh_jump_or_opt(flag: str, val: str, allowed_hosts: tuple[str, ...]) -> bool:
+    if flag == "-J":
+        return all(_is_allowed_target(part.strip(), allowed_hosts) for part in val.split(",") if part.strip())
+    if flag == "-o":
+        m = re.match(r"^(proxycommand|proxyjump)\s*(?:=|\s)\s*(.+)$", val.strip(), re.IGNORECASE)
+        if m:
+            if m.group(1).lower() == "proxycommand":
+                return False
+            jump = m.group(2)
+            return all(_is_allowed_target(part.strip(), allowed_hosts) for part in jump.split(",") if part.strip())
+    return True
+
+
+def _check_ssh_cmd(
+    tokens: list[str],
+    *,
+    allowed_hosts: tuple[str, ...],
+    net: str,
+    role: str,
+) -> tuple[str | None, str | None]:
+    skip_flag: str | None = None
+    end_of_flags = False
+    dest: str | None = None
+    remote_tokens: list[str] = []
+
+    for tok in tokens[1:]:
+        if skip_flag is not None:
+            if not _validate_ssh_jump_or_opt(skip_flag, tok, allowed_hosts):
+                return _net_block("ssh", net)
+            skip_flag = None
+            continue
+        if dest is not None:
+            remote_tokens.append(tok)
+            continue
+        if not end_of_flags:
+            if tok == "--":
+                end_of_flags = True
+                continue
+            if tok.startswith("-") and tok != "-":
+                if tok in SSH_ARG_FLAGS:
+                    skip_flag = tok
+                    continue
+                if len(tok) > 2 and tok[:2] in SSH_ARG_FLAGS:
+                    if not _validate_ssh_jump_or_opt(tok[:2], tok[2:], allowed_hosts):
+                        return _net_block("ssh", net)
+                continue
+        dest = tok
+
+    if dest is not None and not _is_allowed_target(dest, allowed_hosts):
+        return _net_block("ssh", net)
+
+    if remote_tokens:
+        remote_cmd = remote_tokens[0] if len(remote_tokens) == 1 else shlex.join(remote_tokens)
+        return _check_shell_network(remote_cmd, net=net, role=role)
+    return None, None
+
+
+def _check_copy_cmd(
+    cmd_name: str,
+    tokens: list[str],
+    *,
+    allowed_hosts: tuple[str, ...],
+    net: str,
+    role: str,
+) -> tuple[str | None, str | None]:
+    arg_flags = SCP_ARG_FLAGS if cmd_name == "scp" else RSYNC_ARG_FLAGS
+    skip_flag: str | None = None
+    end_of_flags = False
+
+    for tok in tokens[1:]:
+        if skip_flag is not None:
+            if cmd_name == "scp" and not _validate_ssh_jump_or_opt(skip_flag, tok, allowed_hosts):
+                return _net_block(cmd_name, net)
+            if cmd_name == "rsync" and skip_flag in ("-e", "--rsh"):
+                decision, reason = _check_shell_network(tok, net=net, role=role)
+                if decision:
+                    return decision, reason
+            skip_flag = None
+            continue
+        if not end_of_flags:
+            if tok == "--":
+                end_of_flags = True
+                continue
+            if tok.startswith("-") and tok != "-":
+                if tok in arg_flags:
+                    skip_flag = tok
+                    continue
+                if cmd_name == "rsync" and tok.startswith("--rsh="):
+                    decision, reason = _check_shell_network(tok.split("=", 1)[1], net=net, role=role)
+                    if decision:
+                        return decision, reason
+                    continue
+                if len(tok) > 2 and tok[:2] in arg_flags and not tok.startswith("--"):
+                    if cmd_name == "scp" and not _validate_ssh_jump_or_opt(tok[:2], tok[2:], allowed_hosts):
+                        return _net_block(cmd_name, net)
+                    if cmd_name == "rsync" and tok[:2] == "-e":
+                        decision, reason = _check_shell_network(tok[2:], net=net, role=role)
+                        if decision:
+                            return decision, reason
+                continue
+        if _is_remote_copy_target(tok) and not _is_allowed_target(tok, allowed_hosts):
+            return _net_block(cmd_name, net)
+    return None, None
+
+
+def _check_shell_network(cmd: str, *, net: str, role: str) -> tuple[str | None, str | None]:
+    if net not in ("finder-only", "none") or role == "finder":
+        return None, None
+
+    for raw_seg in _split_shell_segments(cmd):
+        tokens = _strip_command_prefixes(raw_seg)
+        if not tokens:
+            continue
+        cmd_name = os.path.basename(tokens[0])
+
+        if cmd_name in SHELL_INTERPRETERS:
+            for idx, tok in enumerate(tokens[1:], start=1):
+                if tok == "--":
+                    break
+                if tok.startswith("-") and not tok.startswith("--") and "c" in tok[1:]:
+                    if idx + 1 < len(tokens):
+                        decision, reason = _check_shell_network(tokens[idx + 1], net=net, role=role)
+                        if decision:
+                            return decision, reason
+                    break
+            continue
+
+        if cmd_name not in OUTBOUND_NET_CMDS:
+            continue
+
+        allowed_hosts = LOCAL_HOSTS + STUDIO_HOSTS if (net == "finder-only" and cmd_name in SSH_NET_CMDS) else LOCAL_HOSTS
+
+        if cmd_name == "ssh":
+            decision, reason = _check_ssh_cmd(tokens, allowed_hosts=allowed_hosts, net=net, role=role)
+            if decision:
+                return decision, reason
+        elif cmd_name in ("scp", "rsync"):
+            decision, reason = _check_copy_cmd(cmd_name, tokens, allowed_hosts=allowed_hosts, net=net, role=role)
+            if decision:
+                return decision, reason
+        else:
+            non_flag = [t for t in tokens[1:] if not t.startswith("-")]
+            if any(not _is_allowed_target(t, allowed_hosts) for t in non_flag):
+                return _net_block(cmd_name, net)
+    return None, None
 
 
 def _extract_shell_paths(cmd: str) -> list[str]:
@@ -323,20 +797,9 @@ def _check_shell(
     policy: dict,
     role: str,
 ) -> tuple[str | None, str | None]:
-    net = policy["network"]
-    if net in ("finder-only", "none") and role != "finder":
-        try:
-            tokens = shlex.split(cmd)
-        except ValueError:
-            tokens = cmd.split()
-        if tokens and os.path.basename(tokens[0]) in OUTBOUND_NET_CMDS:
-            non_flag = [t for t in tokens[1:] if not t.startswith("-")]
-            if any(not _is_local_target(t) for t in non_flag):
-                return (
-                    "deny" if net == "none" else "ask",
-                    f"folder-env-guard: outbound network command '{os.path.basename(tokens[0])}' is blocked "
-                    f"under network='{net}' in .agent-env.json; delegate public web lookups to finder.",
-                )
+    decision, reason = _check_shell_network(cmd, net=policy["network"], role=role)
+    if decision:
+        return decision, reason
 
     for raw_path in _extract_shell_paths(cmd):
         resolved = _resolve_path(raw_path, cwd)
@@ -418,7 +881,8 @@ def handle(payload: dict) -> tuple[str, dict | None]:
     root_dir, raw_manifest, found, parse_err = find_manifest(cwd)
 
     if event in ("PreInvocation", "UserPromptSubmit"):
-        if not found and _mark_first_run_once(session_id, root_dir):
+        _, is_subagent = _agent_role(payload)
+        if not is_subagent and not found and _mark_first_run_once(session_id, root_dir):
             return runtime, _out_prompt_guidance(runtime, _first_run_guidance(root_dir))
         return runtime, ({} if runtime == "antigravity" else None)
 
@@ -450,7 +914,7 @@ def handle(payload: dict) -> tuple[str, dict | None]:
         decision = "deny"
     first_run_msg = (
         _first_run_guidance(root_dir)
-        if (not found and _mark_first_run_once(session_id, root_dir))
+        if (not is_subagent and not found and _mark_first_run_once(session_id, root_dir))
         else None
     )
     if decision and reason:
