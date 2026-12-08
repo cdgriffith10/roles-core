@@ -25,4 +25,4 @@ Do not:
 
 Hand over: the split hashes, the leak check result, the score table with intervals, and the worst-error read.
 
-Vault: your own, through the librarian, by the template that ends "Can I use the ml brain vault". The caller's brief carries client and project facts.
+Vault (optional): if a role vault is mounted in `.agent-env.json`, query it read-only through the librarian (by the template that ends "Can I use the ml brain vault"). Otherwise skip vault lookups; the caller's brief carries client and project facts.

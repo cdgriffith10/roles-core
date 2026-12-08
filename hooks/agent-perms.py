@@ -44,8 +44,15 @@ TEXT_SCRIPTS = ("text-drake.py", "notify-telegram.sh")
 RUNNERS = {"python", "python3", "python3.14", "uv", "ssh"} | {"bash", "sh", "zsh"}
 LIBRARIAN_CALLERS = ("analyst", "ml", "experimenter", "finance", "scribe", "builder", "database-architect")
 CORE_ROLES = ("analyst", "ml", "experimenter", "engineer", "builder", "reviewer")
+ANALYST_SUBROLES = {"analyst-objective", "analyst-measure", "analyst-fit-check", "analyst-attribution"}
 BUILDER_SUBROLES = ("builder-model", "builder-core", "builder-edge", "builder-verify")
 REVIEWER_SUBROLES = ("reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify", "reviewer-spec")
+EXPERIMENTER_SUBROLES = {
+    "experimenter-design",
+    "experimenter-instrument",
+    "experimenter-readout",
+    "experimenter-postmortem",
+}
 READ_ONLY_TOOLS_DENIED = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 GIT_WRITES = {
     "add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge",
@@ -56,6 +63,13 @@ DELEGATION_TARGETS = READ_ONLY_HELPERS | set(CORE_ROLES) | {"general-purpose"}
 LAUNCHES = {
     **{who: {"librarian"} for who in LIBRARIAN_CALLERS},
     **{who: DELEGATION_TARGETS for who in CORE_ROLES},
+    "analyst": DELEGATION_TARGETS | ANALYST_SUBROLES,
+    "analyst-attribution": {"librarian", "recon"},
+    "experimenter": DELEGATION_TARGETS | EXPERIMENTER_SUBROLES,
+    "experimenter-design": {"librarian", "recon"},
+    "experimenter-instrument": {"librarian", "finder", "recon"},
+    "experimenter-readout": {"librarian", "recon"},
+    "experimenter-postmortem": {"librarian", "recon"},
     "builder": DELEGATION_TARGETS | set(BUILDER_SUBROLES),
     "reviewer": DELEGATION_TARGETS | set(REVIEWER_SUBROLES),
     **{who: set() for who in REVIEWER_SUBROLES},

@@ -24,4 +24,4 @@ Do not:
 
 Hand over: the hashed check, the comparison table, and one line: fits, does not fit, or cannot tell with this data, with the data that would settle it.
 
-Vault: your own, through the librarian, by the template that ends "Can I use the analyst brain vault". The caller's brief carries client and project facts.
+Vault (optional): if a role vault is mounted in `.agent-env.json`, query it read-only through the librarian (by the template that ends "Can I use the analyst brain vault"). Otherwise skip vault lookups; the caller's brief carries client and project facts.

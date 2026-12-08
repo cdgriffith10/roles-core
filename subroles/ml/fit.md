@@ -24,4 +24,4 @@ Do not:
 
 Hand over: the model, its fits file, its rebuild script, the list of training units, and a `predict` that scores one new case.
 
-Vault: your own, through the librarian, by the template that ends "Can I use the ml brain vault". The caller's brief carries client and project facts.
+Vault (optional): if a role vault is mounted in `.agent-env.json`, query it read-only through the librarian (by the template that ends "Can I use the ml brain vault"). Otherwise skip vault lookups; the caller's brief carries client and project facts.

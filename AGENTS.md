@@ -1,6 +1,6 @@
 Instructions live in ~/.claude/CLAUDE.md. If it is not already in your context, read it and follow it.
 
-Send a subagent to record in Obsidian each piece of work you finish with Drake: give it a short account, and it reads the AGENTS.md of the drake vault (`~/Library/Mobile Documents/iCloud~md~obsidian/Documents/drake`) and writes the Daily Log entry, so the vault stays out of your context.
+If a personal or project markdown vault is configured (in `.agent-env.json` `vaults` or `AGENT_VAULT_DIR`; plain markdown on disk, Obsidian is not required), send a subagent to read its conventions and record finished work there so the vault stays out of your context. Skip vault logging when no vault is configured.
 
 Every agent has one goal, set by Drake's first prompt or, when Drake opens by seeking alignment, by the later message that settles the work; write it in Drake's words to GOAL.md in your scratchpad as soon as it is set, change it only when Drake replaces the goal, never let the latest message stand in for it, and if you are a subagent, treat your brief as the goal and leave that file alone.
 

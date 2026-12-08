@@ -210,5 +210,108 @@ class ReviewerSubroles(unittest.TestCase):
                 self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny", f"{who}: {tool}")
 
 
+class ExperimenterSubroles(unittest.TestCase):
+    SUBROLES = (
+        "experimenter-design",
+        "experimenter-instrument",
+        "experimenter-readout",
+        "experimenter-postmortem",
+    )
+
+    def test_experimenter_launches_epistemic_subroles_and_respects_cap(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            for i, sub in enumerate(self.SUBROLES):
+                self.assertEqual(launch(sub, "experimenter", home=home, prompt=f"exp-{i}"), "pass", sub)
+            # 2 more distinct launches reach SUBAGENT_MAX=6; 7th is denied
+            for i in range(2):
+                self.assertEqual(launch("experimenter-readout", "experimenter", home=home, prompt=f"exp-extra-{i}"), "pass")
+            self.assertEqual(launch("experimenter-design", "experimenter", home=home, prompt="exp-7th"), "deny")
+
+    def test_experimenter_subroles_launch_boundaries(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            for who in self.SUBROLES:
+                self.assertEqual(launch("librarian", who, home=home, prompt=f"{who}-lib"), "pass", who)
+                self.assertEqual(launch("recon", who, home=home, model="sonnet", prompt=f"{who}-rec"), "pass", who)
+                self.assertEqual(launch("recon", who, home=home, prompt=f"{who}-rec-nomodel"), "deny", f"{who} recon no model")
+                self.assertEqual(launch("recon", who, home=home, model="opus", prompt=f"{who}-rec-opus"), "deny", f"{who} recon opus")
+                for blocked in (
+                    "experimenter", "experimenter-design", "experimenter-instrument", "experimenter-readout",
+                    "experimenter-postmortem", "analyst", "analyst-attribution", "ml", "builder", "reviewer",
+                    "verify", "scout", "general-purpose", None, "messenger", "social-poster", "crm", "fork",
+                ):
+                    self.assertEqual(launch(blocked, who, home=home), "deny", f"{who} -> {blocked}")
+                    self.assertEqual(launch(blocked, who, tool="Task", home=home), "deny", f"{who} Task -> {blocked}")
+
+            # Only experimenter-instrument may launch finder, capped at FINDER_MAX=3
+            self.assertEqual(launch("finder", "experimenter-design", home=home, prompt="f-d"), "deny")
+            self.assertEqual(launch("finder", "experimenter-readout", home=home, prompt="f-r"), "deny")
+            self.assertEqual(launch("finder", "experimenter-postmortem", home=home, prompt="f-p"), "deny")
+            got = [launch("finder", "experimenter-instrument", home=home, prompt=f"f-{i}") for i in range(4)]
+            self.assertEqual(got, ["pass", "pass", "pass", "deny"])
+
+    def test_experimenter_subroles_bash_and_file_boundaries(self):
+        for who in self.SUBROLES:
+            for cmd in ("git push -u origin feat", "gh pr create --fill", "omnisocials accounts:list",
+                        '~/.claude/bin/text-drake.py send "hi"'):
+                self.assertEqual(run(cmd, who), "deny", f"{who}: {cmd}")
+            self.assertEqual(run("git status", who), "pass", who)
+            for tool in ("Edit", "Write"):
+                inp = {"tool_name": tool, "tool_input": {"file_path": "/tmp/plan.md"},
+                       "session_id": "test", "agent_id": "a1", "agent_type": who}
+                out = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(inp), capture_output=True,
+                                     text=True, check=True, env={"HOME": "/nonexistent"}).stdout
+                self.assertEqual(out.strip(), "", f"{who} should be allowed {tool}")
+
+
+class AnalystAttributionSubrole(unittest.TestCase):
+    ANALYST_SUBROLES = (
+        "analyst-objective",
+        "analyst-measure",
+        "analyst-fit-check",
+        "analyst-attribution",
+    )
+
+    def test_analyst_launches_subroles_and_respects_cap(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            for i, sub in enumerate(self.ANALYST_SUBROLES):
+                self.assertEqual(launch(sub, "analyst", home=home, prompt=f"ana-{i}"), "pass", sub)
+            for i in range(2):
+                self.assertEqual(launch("analyst-attribution", "analyst", home=home, prompt=f"ana-extra-{i}"), "pass")
+            self.assertEqual(launch("analyst-attribution", "analyst", home=home, prompt="ana-7th"), "deny")
+
+    def test_analyst_attribution_launch_and_bash_boundaries(self):
+        import tempfile
+        who = "analyst-attribution"
+        with tempfile.TemporaryDirectory() as home:
+            self.assertEqual(launch("librarian", who, home=home, prompt="attr-lib"), "pass")
+            # recon allowed with model="sonnet" up to RECON_MAX=3
+            got_recon = [launch("recon", who, home=home, model="sonnet", prompt=f"attr-rec-{i}") for i in range(4)]
+            self.assertEqual(got_recon, ["pass", "pass", "pass", "deny"])
+            self.assertEqual(launch("recon", who, home=home, prompt="attr-rec-nomodel"), "deny")
+            self.assertEqual(launch("recon", who, home=home, model="opus", prompt="attr-rec-opus"), "deny")
+            for blocked in (
+                "finder", "analyst", "analyst-objective", "analyst-measure", "analyst-fit-check",
+                "analyst-attribution", "experimenter", "experimenter-postmortem", "ml", "builder",
+                "reviewer", "verify", "scout", "general-purpose", None, "messenger", "social-poster",
+                "crm", "fork",
+            ):
+                self.assertEqual(launch(blocked, who, home=home), "deny", f"{who} -> {blocked}")
+                self.assertEqual(launch(blocked, who, tool="Task", home=home), "deny", f"{who} Task -> {blocked}")
+
+        for cmd in ("git push -u origin feat", "gh pr create --fill", "omnisocials accounts:list",
+                    '~/.claude/bin/text-drake.py send "hi"'):
+            self.assertEqual(run(cmd, who), "deny", f"{who}: {cmd}")
+        self.assertEqual(run("git status", who), "pass")
+        for tool in ("Edit", "Write"):
+            inp = {"tool_name": tool, "tool_input": {"file_path": "/tmp/attribution.md"},
+                   "session_id": "test", "agent_id": "a1", "agent_type": who}
+            out = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(inp), capture_output=True,
+                                 text=True, check=True, env={"HOME": "/nonexistent"}).stdout
+            self.assertEqual(out.strip(), "", f"{who} should be allowed {tool}")
+
+
 if __name__ == "__main__":
     unittest.main()

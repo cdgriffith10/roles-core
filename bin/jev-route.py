@@ -2,8 +2,8 @@
 """Ad-hoc role, sub-role, and team router backed by TypeSafe's Jev classifier.
 
 Usage:
-    withkeys models -- ~/.claude/bin/jev-route.py "<request>" [--n N] [--timeout 5]
     ~/.claude/bin/jev-route "<request>" [--n N]
+    TYPESAFE_API_KEY=... ~/.claude/bin/jev-route.py "<request>" [--n N] [--timeout 5]
     ~/.claude/bin/jev-route.py --table
 
 Returns strict JSON:
@@ -42,14 +42,15 @@ SECRET_TOKEN_RX = re.compile(
 )
 
 ROLE_CRITERIA = {
-    "analyst": "Data analysis, statistical inference (IID, MoM, MLE, CIs), probability modeling, causal inference, regression, forecasting, queuing/simulation, or defining/auditing study loss and objective formulas (use analyst even when asked to run blind analysts to audit an objective/loss).",
+    "analyst": "Data analysis, statistical inference (IID, MoM, MLE, CIs), probability modeling, causal inference, regression, forecasting, queuing/simulation, defining/auditing study loss and objective formulas, or post-close causal attribution of why a closed/read-out experiment succeeded, failed, or was cut (use analyst even when asked to run blind analysts to audit an objective/loss or run post-close attribution).",
     "ml": "Training, tuning, evaluating, or diagnosing a predictive ML model that must generalize to future data (tabular, pretrained/LoRA, conformal intervals, shift).",
-    "experimenter": "Designing, sizing, running, or reading out a randomized experiment, A/B test, prompt/model trial, or microlab compare/estimate study with a null arm.",
+    "experimenter": "Designing, sizing, running, reading out, or running a post-close methodology postmortem on a randomized experiment, A/B test, prompt/model trial, or microlab compare/estimate study with a null arm.",
     "builder": "Implementing a GitHub ticket, writing code and tests, or refactoring in a repository worktree (Rust, Python, TypeScript/JavaScript).",
     "reviewer": "Reviewing a PR/diff/repo for defects, opening and queueing a PR, or running a session retrospective without editing code.",
     "engineer": "Simplifying, deleting unnecessary steps, or cutting cycle time from a spec, workflow, role file, or process.",
     "scout": "Read-only sizing of tickets before a build wave: tier, write_set, verify_command, and missed dependency edges.",
     "recon": "Fast read-only broad codebase or file sweep returning grounded counts, paths, and conclusions.",
+    "finder": "Public web search or web lookup for external docs, papers, APIs, or current facts (Carbon/Sonnet tier; zero disk/vault access).",
     "verify": "Adversarial re-derivation of a producer's claim, PR check, measurement, or worker report from scratch ignoring producer evidence (only when no specific role like analyst or experimenter was named).",
     "none": "None of the specialized roles fit; handle directly in the main session.",
 }
@@ -58,9 +59,14 @@ SUBROLE_CRITERIA = {
     "analyst-objective": "Write the study score/loss formula, symbol table, and sizing formula before reading data.",
     "analyst-measure": "Estimate a world quantity (noise s2/w2, base rate, label error, cost ratio) with an interval.",
     "analyst-fit-check": "Test whether a proposed model/loss form fits the data using a pre-registered failure check.",
+    "analyst-attribution": "Post-close / post-readout blind causal attribution of why a completed, closed, cut, dropped, archived, or superseded Microlab experiment succeeded or failed using the 16 canonical ledger taxonomy codes (H1-P1), citing evidence paths, sample sizes, effect sizes, and costs for downstream SUMMARY.md and ledger.py upsert (never pre-CP-3).",
     "ml-tune": "Choose a grid of settings, indifference margin, and tie rule against a frozen loss.",
     "ml-fit": "Train a predictive model (linear -> trees -> neural/pretrained) on the explore/train split only.",
     "ml-evaluate": "Own held-out splits, leak checks, calibration/intervals, and scoring a model it did not train.",
+    "experimenter-design": "Own pre-run experimental protocol: decision served, arms, control, mandatory null arm (Q66), A/A noise pair, randomization unit, pairing/blocking/CUPED, scale, MDE/power/sample size, and frozen stopping/verdict rules.",
+    "experimenter-instrument": "Own measurement apparatus independence: benchmark/repo sourcing and contamination/cutoff audit (source-check), audited label sets with double-blind kappa (label-set), mutant-checked scorers, and sealed holdouts (scorer-build).",
+    "experimenter-readout": "Own fresh-context preflight audit (env-review.json SPEC 11a) and frozen-rule readout/inference: IID/cluster/time-drift, SRM (p < 0.001), A/A noise band, TOST equivalence (cut vs unresolved), Holm/BH-FDR, planted-score checks, and scorer-first anchor-failure diagnosis.",
+    "experimenter-postmortem": "Post-close / post-readout blind experimental-design and methodology postmortem of a completed, closed, cut, dropped, archived, or superseded Microlab study: audit hypothesis, variable/constraint boundaries, controls/blinding, instrumentation, power/MDE sizing, pre-registered decision rule, and cost-efficiency against the 16 ledger taxonomy codes (H1-P1) to extract reusable design lessons (never pre-CP-3).",
     "builder-model": "Define domain algebra, closed ADTs, invariant-enforcing constructors, summary monoids, effect ADTs, and schema evolution.",
     "builder-core": "Implement referentially transparent pure core logic, step(state, event) transitions, 2-caller abstractions, and single-pass fusion.",
     "builder-edge": "Implement deep public interfaces, untrusted boundary parsing, effect ADT interpretation, bracketed resource safety, and crash-safe persistence.",
@@ -82,12 +88,13 @@ SUBROLE_CRITERIA = {
 MODE_CRITERIA = {
     "single": "One focused specialist is sufficient; no multi-agent panel or parallel synthesis is needed.",
     "homogeneous": "Run N identical independent blind agents of ONE role or ONE same subtype (e.g., 3x analyst-measure, 3x ml-evaluate, or 3x experimenter) on the SAME prompt then synthesize (Parallel Synthesis) for high-variance single-objective judgment, PR defect hunting, or spec auditing.",
-    "heterogeneous": "Run N DIFFERENT complementary subtypes on orthogonal slices or epistemic duties (e.g., analyst-objective + analyst-measure + analyst-fit-check, Set B+ builder-model/core/edge/verify, PR-adaptive reviewer-model/core/edge/verify/spec, or analyst + ml + experimenter).",
+    "heterogeneous": "Run N DIFFERENT complementary subtypes on orthogonal slices or epistemic duties (e.g., analyst-objective + analyst-measure + analyst-fit-check, experimenter-design/instrument/readout, post-close analyst-attribution + experimenter-postmortem, Set B+ builder-model/core/edge/verify, PR-adaptive reviewer-model/core/edge/verify/spec, or analyst + ml + experimenter).",
 }
 
 BUILDER_LANGUAGE_OVERLAYS = {"builder-rust", "builder-python", "builder-ts-js"}
 REVIEWER_LANGUAGE_OVERLAYS = {"reviewer-rust", "reviewer-python", "reviewer-ts-js"}
 TIER2_LANGUAGE_OVERLAYS = BUILDER_LANGUAGE_OVERLAYS | REVIEWER_LANGUAGE_OVERLAYS
+POST_CLOSE_SUBROLES = {"analyst-attribution", "experimenter-postmortem"}
 
 TEAM_SIZE_CRITERIA = {
     "1": "Single agent (routine, tiny <150 LOC single-layer PR, or focused task).",
@@ -100,10 +107,11 @@ TEAM_SIZE_CRITERIA = {
 HETEROGENEOUS_SETS = {
     "analyst": ["analyst-objective", "analyst-measure", "analyst-fit-check"],
     "ml": ["ml-tune", "ml-fit", "ml-evaluate"],
-    "experimenter": ["experimenter", "analyst", "ml"],
+    "experimenter": ["experimenter-design", "experimenter-instrument", "experimenter-readout"],
     "builder": ["builder-model", "builder-core", "builder-edge", "builder-verify"],
     "reviewer": ["reviewer-model", "reviewer-core", "reviewer-edge", "reviewer-verify", "reviewer-spec"],
     "engineer": ["engineer", "analyst", "verify"],
+    "post-close": ["analyst-attribution", "experimenter-postmortem", "verify"],
 }
 
 QUESTIONS = {
@@ -152,9 +160,50 @@ def post_jev(url: str, key: str, body: dict, timeout_s: float) -> tuple[int, str
         return exc.code, exc.read().decode("utf-8", "replace")
 
 
+def _classify_post_close_signals(request_text: str) -> tuple[bool, bool, bool]:
+    """Return (is_attribution, is_postmortem, is_post_close) signals from request_text."""
+    low = (request_text or "").lower()
+    is_attribution = any(
+        w in low
+        for w in (
+            "analyst-attribution",
+            "causal attribution",
+            "attribution",
+            "ledger taxonomy",
+            "taxonomy code",
+            "ledger.py",
+            "experiment-ledger",
+        )
+    )
+    is_postmortem = any(
+        w in low
+        for w in (
+            "experimenter-postmortem",
+            "postmortem",
+            "post-mortem",
+            "methodology postmortem",
+            "design postmortem",
+            "reusable design lessons",
+            "design lessons",
+            "in hindsight",
+        )
+    )
+    is_post_close = any(w in low for w in ("post-close", "post close", "post-readout", "post readout"))
+    return is_attribution, is_postmortem, is_post_close
+
+
 def fallback_route(request_text: str, explicit_n: int | None = None, reason: str = "") -> dict:
     low = request_text.lower()
-    if any(w in low for w in ("a/b", "experiment", "null arm", "microlab", "study.toml", "power", "verdict")):
+    is_attribution, is_postmortem, is_post_close = _classify_post_close_signals(request_text)
+    post_close_pair = is_attribution and is_postmortem
+
+    if is_attribution and not is_postmortem:
+        role = "analyst"
+    elif is_postmortem and not is_attribution:
+        role = "experimenter"
+    elif post_close_pair:
+        role = "experimenter" if ("experimenter" in low and "analyst" not in low) else "analyst"
+    elif any(w in low for w in ("a/b", "experiment", "null arm", "microlab", "study.toml", "power", "verdict", "env-review", "a/a", "scorer", "label set", "label-set", "source-check", "scorer-build", "check_scorer", "planted-score", "planted score", "anchor failure", "anchor-failure", "contamination")) or re.search(r"\b(?:srm|tost|cuped|mde)\b", low):
         role = "experimenter"
     elif any(w in low for w in ("train", "fine-tune", "lora", "xgboost", "classifier", "conformal", "generalization", "hyperparameter", "grid")):
         role = "ml"
@@ -164,6 +213,8 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
         role = "reviewer"
     elif any(w in low for w in ("simplify", "cut steps", "reduce", "cycle time")):
         role = "engineer"
+    elif any(w in low for w in ("finder", "web search", "web lookup", "search the web", "webfetch", "websearch", "look up online", "public web", "find online")):
+        role = "finder"
     elif any(w in low for w in ("size tickets", "write_set", "tier")):
         role = "scout"
     elif any(w in low for w in ("verify", "re-derive", "adversarial", "attack the claim")):
@@ -190,8 +241,15 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
 
     subrole = "none"
     selected_subroles: list[str] = []
-    if role == "analyst":
-        if any(w in low for w in ("loss", "objective", "formula", "scoring")):
+    if post_close_pair:
+        subrole = "experimenter-postmortem" if role == "experimenter" else "analyst-attribution"
+        asks_diff = True
+    elif is_post_close and asks_diff and role in ("analyst", "experimenter") and not is_attribution and not is_postmortem:
+        subrole = "experimenter-postmortem" if role == "experimenter" else "analyst-attribution"
+    elif role == "analyst":
+        if is_attribution:
+            subrole = "analyst-attribution"
+        elif any(w in low for w in ("loss", "objective", "formula", "scoring")):
             subrole = "analyst-objective"
         elif any(w in low for w in ("fit check", "residual", "misspecified", "does not fit")):
             subrole = "analyst-fit-check"
@@ -204,6 +262,21 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
             subrole = "ml-evaluate"
         elif any(w in low for w in ("train", "fit", "lora")):
             subrole = "ml-fit"
+    elif role == "experimenter":
+        if is_postmortem:
+            subrole = "experimenter-postmortem"
+        else:
+            if any(w in low for w in ("design", "null arm", "stopping", "randomiz", "scale-pick", "study-design", "experiment-design", "experimenter-design")) or re.search(r"\b(?:arms?|null|mde|power|cuped)\b|a/a", low):
+                selected_subroles.append("experimenter-design")
+            if any(w in low for w in ("instrument", "scorer", "label", "contamination", "benchmark", "cutoff", "kappa", "mutant", "holdout", "source-check", "label-set", "scorer-build", "check_scorer", "experimenter-instrument")):
+                selected_subroles.append("experimenter-instrument")
+            if any(w in low for w in ("readout", "env-review", "p-value", "p value", "anchor", "planted", "multiplicity", "time-drift", "preflight", "experimenter-readout")) or re.search(r"\b(?:srm|tost|iid|holm|fdr)\b|\bverdict\b(?!\s+rule)", low):
+                selected_subroles.append("experimenter-readout")
+
+            if len(selected_subroles) == 1 and not asks_diff:
+                subrole = selected_subroles[0]
+            elif len(selected_subroles) >= 2:
+                asks_diff = True
     elif role == "builder":
         if asks_diff:
             subrole = "none"
@@ -239,10 +312,13 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
     if explicit_n is not None and explicit_n > 1:
         n = explicit_n
         mode = "heterogeneous" if asks_diff else "homogeneous"
-    elif role == "reviewer" and len(selected_subroles) >= 2 and not re.search(r"\b(?:five|four|three|two|pair)\b|\b[2345](?:\s+|-)", low):
+    elif post_close_pair and explicit_n is None and not re.search(r"\b(?:five|four|three|two|pair)\b|\b[2345](?:\s+|-)", low):
+        n = 2
+        mode = "heterogeneous"
+    elif role in ("reviewer", "experimenter") and len(selected_subroles) >= 2 and not re.search(r"\b(?:five|four|three|two|pair)\b|\b[2345](?:\s+|-)", low):
         n = len(selected_subroles)
         mode = "heterogeneous"
-    elif asks_panel or (role == "reviewer" and asks_diff):
+    elif asks_panel or post_close_pair or (role in ("reviewer", "experimenter") and asks_diff):
         if re.search(r"\bfive\b|\b5(?:\s+|-)", low):
             n = 5
         elif (role in ("builder", "reviewer") and asks_diff and not re.search(r"\b(?:two|three|pair)\b|\b[23](?:\s+|-)", low)) or re.search(r"\b(?:four|set\s+b\+?)\b|\b4(?:\s+|-)", low):
@@ -265,8 +341,9 @@ def fallback_route(request_text: str, explicit_n: int | None = None, reason: str
         mode=mode,
         n=n,
         overlays=overlays if (role in ("builder", "reviewer") and (mode == "heterogeneous" or (subrole != "none" and subrole not in TIER2_LANGUAGE_OVERLAYS))) else [],
-        selected_subroles=selected_subroles if (role == "reviewer" and mode == "heterogeneous" and len(selected_subroles) >= 2) else None,
+        selected_subroles=selected_subroles if (role in ("reviewer", "experimenter") and mode == "heterogeneous" and len(selected_subroles) >= 2) else None,
         reason=reason,
+        request_text=request_text,
     )
 
 
@@ -282,18 +359,37 @@ def build_output(
     overlays: list[str] | None = None,
     selected_subroles: list[str] | None = None,
     reason: str = "",
+    request_text: str = "",
 ) -> dict:
-    # Enforce role <-> subrole ownership so an independent Jev subrole pick cannot contradict role.
-    if subrole != "none" and not subrole.startswith(f"{role}-"):
+    raw_subrole = subrole
+    is_cross_role_post_close = (
+        role in ("analyst", "experimenter") and raw_subrole in POST_CLOSE_SUBROLES
+    )
+    # Enforce role <-> subrole ownership so an independent Jev subrole pick cannot contradict role,
+    # while preserving post-close subroles across analyst/experimenter.
+    if subrole != "none" and not subrole.startswith(f"{role}-") and not is_cross_role_post_close:
         subrole = "none"
+
+    is_attribution, is_postmortem, is_post_close = _classify_post_close_signals(request_text)
+    has_post_close_signal = is_attribution or is_postmortem or is_post_close
 
     active_overlays = list(overlays or [])
     if n <= 1:
         mode = "single"
+        if is_cross_role_post_close:
+            role = subrole.split("-", 1)[0]
         subroles = [subrole] if subrole != "none" else ([role] if role != "none" else [])
         comms_protocol = "direct"
     elif mode == "heterogeneous":
-        pool = list(selected_subroles) if selected_subroles else list(HETEROGENEOUS_SETS.get(role, [role, "recon", "verify"]))
+        if selected_subroles:
+            pool = list(selected_subroles)
+        elif subrole in POST_CLOSE_SUBROLES:
+            pool = list(HETEROGENEOUS_SETS["post-close"])
+        elif has_post_close_signal and role in ("analyst", "experimenter"):
+            pool = list(HETEROGENEOUS_SETS["post-close"])
+            subrole = "none"
+        else:
+            pool = list(HETEROGENEOUS_SETS.get(role, [role, "recon", "verify"]))
         if subrole in TIER2_LANGUAGE_OVERLAYS and role in ("builder", "reviewer"):
             if subrole not in active_overlays:
                 active_overlays.append(subrole)
@@ -304,6 +400,8 @@ def build_output(
         comms_protocol = "blind-commit-then-evidence-gated-union" if role == "reviewer" else "blind-commit-then-1-round-comms"
     else:
         mode = "homogeneous"
+        if is_cross_role_post_close:
+            role = subrole.split("-", 1)[0]
         unit = subrole if subrole != "none" else role
         subroles = [unit] if unit != "none" else []
         comms_protocol = "blind-parallel-then-synthesize"
@@ -376,6 +474,7 @@ def route_request(
         mode=mode,
         n=n,
         reason="",
+        request_text=request_text,
     )
 
 
