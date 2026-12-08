@@ -1,6 +1,6 @@
 # Python Reviewer Language Overlay (`reviewer-python`)
 
-*Tier 0 lint exemption: do not report rules enforced mechanically by `lints/builder/python/` (`BLE001`/`E722`/`S110`/`S112`/`TRY203`/`TRY400`/`B904`, `B006`/`B008`/`B023`, `ANN401`/`PGH003`, `PLW0602`/`PLW0603`, `CUSTOM-FROZEN`/`CUSTOM-PROBE`/`CUSTOM-MUTARG`, `# noqa` suppressions). Audit semantic and architectural adherence only.*
+*Tier 0 lint exemption: skip mechanical rules enforced by `lints/builder/python/` (`ruff.toml`, `lints.txt`, `python-lint-hook.py`: error/type/debug/mutable-state/complexity-cap lints, `CUSTOM-FROZEN`/`CUSTOM-PROBE`/`CUSTOM-MUTARG`, `# noqa`). Audit semantics and architecture only.*
 
 **Data, typing & purity.** Even when dataclasses are frozen, flag mutable containers (`list`, `dict`, `set`) tucked inside frozen core fields or module constants (require `tuple`, `frozenset`, `MappingProxyType`, or frozen dataclasses). Flag untyped `dict[str, object]` or `TypedDict` leaking into pure core instead of `Sequence[A]`/`Mapping[K, V]` read-only inputs. Check semantic use of `NewType` for domain primitives, `Literal[...]` for closed string sets, `Protocol` only for multi-method edge clients, `TypeIs` (or explicit narrowers on 3.12) for guards, and exhaustive `match` unions ending in `case _: assert_never(x)`. Flag any I/O or client initialization executed at import time.
 

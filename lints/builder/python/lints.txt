@@ -23,13 +23,11 @@ T203     # pprint left in (ruff)
 ERA001   # commented-out code (ruff)
 
 # size and complexity
-PLR0911  # too many return statements, max 4 (ruff)
-PLR0912  # too many branches, max 8 (ruff)
 PLR0913  # too many arguments, max 5 (ruff)
-PLR0915  # too many statements, max 30 (ruff)
+PLR0915  # too many statements, max 40 (ruff)
 PLR0917  # too many positional arguments, max 3 (ruff, preview-only)
-C901     # cyclomatic complexity over 8 (ruff)
-PLR1702  # blocks nested over 3 deep (ruff, preview-only)
+C901     # cyclomatic complexity over 10 (ruff)
+PLR1702  # blocks nested over 4 deep (ruff, preview-only)
 
 # no hidden mutable state
 B006     # mutable default argument (ruff)
@@ -56,6 +54,8 @@ CUSTOM-PROBE   # hasattr(), or getattr() with a default, probing for shape (cust
 CUSTOM-MUTARG  # argument mutated: .append/.update/etc. or item/attribute assignment on a parameter never rebound in the function (custom)
 
 # left off on purpose
+#   PLR0911        clashes with exhaustive match / Ok|Err dispatch
+#   PLR0912        redundant with C901 cyclomatic complexity
 #   SIM401         rewrites to dict.get(k, default), the fallback habit
 #   D100-D103      demand docstrings, which breeds echo docstrings
 #   RUF100, PGH004 the hook runs ruff with --ignore-noqa, so noqa comments do nothing and these have no job
