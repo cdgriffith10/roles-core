@@ -17,11 +17,14 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 import re
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -79,9 +82,37 @@ QUESTION_PANEL_ROUTING: dict[str, dict[str, tuple[str, ...]]] = {
 
 # --- Mode detection patterns ---
 
+JEV_API_URL = "https://api.typesafe.ai/v1/systemone"
+JEV_GRILL_MODEL = "jev-1.14.0"
+DEFAULT_ENV_PATH = Path.home() / ".secrets" / "models.env"
+
+COMPACTION_SUMMARY_RX = re.compile(
+    r"(?is)(?:^\s*This session is being continued from a previous conversation\b|"
+    r"\"isCompactSummary\"\s*:\s*true|\bisCompactSummary\b)"
+)
+TASK_NOTIFICATION_RX = re.compile(r"(?is)<task-notification\b[^>]*>|<task-id\b[^>]*>")
+SUBAGENT_WRAPPER_RX = re.compile(
+    r"(?is)(?:^\s*SUB-GOAL\s*\(SG-\d+\)|\[Message\]\s+timestamp=[^\n]*\bsender=)"
+)
+
+_METADATA_BLOCK_RX = re.compile(
+    r"(?is)<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|INSTRUCTIONS|system-reminder)\b[^>]*>"
+    r".*?(?:</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE|INSTRUCTIONS|system-reminder)>|$)"
+)
+_USER_REQUEST_WRAP_RX = re.compile(r"(?is)</?USER_REQUEST\b[^>]*>")
+_AGENTS_MD_HEADER_RX = re.compile(r"(?im)^#\s*AGENTS\.md\b[^\n]*$")
+_FENCED_CODE_RX = re.compile(r"```[\s\S]*?```")
+_INLINE_CODE_RX = re.compile(r"`[^`\n]+`")
+_URL_RX = re.compile(r"(?i)https?://\S+")
+_JSON_OBJECT_RX = re.compile(r"\{[^{}\n]*\"[^\"\n]+\"\s*:[^{}\n]*\}")
+
 HARD_GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("slash:/grill-me", re.compile(r"(?i)(?:^|\s)/grill-me(?:\b|$)")),
     ("slash:/grilling", re.compile(r"(?i)(?:^|\s)/grilling(?:\b|$)")),
+    ("slash:/grilltest", re.compile(r"(?i)(?:^|\s)/grilltest\d*(?:\b|$)")),
+    ("xml:/grilling", re.compile(r"(?is)<command-name>\s*/grilling\s*</command-name>")),
+    ("xml:/grill-me", re.compile(r"(?is)<command-name>\s*/grill-me\s*</command-name>")),
+    ("xml:/grilltest", re.compile(r"(?is)<command-name>\s*/grilltest\d*\s*</command-name>")),
 )
 
 EXPLICIT_GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -90,19 +121,32 @@ EXPLICIT_GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("phrase:grill this", re.compile(r"(?i)\bgrill\s+this\b")),
     ("phrase:grill my", re.compile(r"(?i)\bgrill\s+my\b")),
     ("phrase:grill on", re.compile(r"(?i)\bgrill\s+on\b")),
+    ("phrase:grill about", re.compile(r"(?i)\bgrill\s+about\b")),
+    ("phrase:grill-me", re.compile(r"(?i)\bgrill-me\b")),
+    ("phrase:asterisk-grill", re.compile(r"(?i)\*grill\*")),
+    ("phrase:want to grill", re.compile(r"(?i)\b(?:want|need|should|can|ready|continue)\s+(?:to\s+)?grill\b")),
+    ("phrase:actively grill", re.compile(r"(?i)\bactively\s+grill\b")),
+    ("phrase:begin grilling", re.compile(r"(?i)\bbegin\s+grilling\b")),
     ("phrase:open to grill", re.compile(r"(?i)\bopen\s+to\s+grill(?:ing)?\b")),
     ("phrase:let's grill", re.compile(r"(?i)\blet'?s\s+(?:(?:start|keep)\s+)?grill(?:ing)?\b")),
     ("phrase:run a grill", re.compile(r"(?i)\brun\s+a\s+grill\b")),
     ("phrase:start grilling", re.compile(r"(?i)\b(?:start|keep)\s+grilling\b")),
     ("phrase:start a grill", re.compile(r"(?i)\bstart\s+a\s+grill\b")),
     ("phrase:start grilling session", re.compile(r"(?i)\b(?:start|run|open|begin|do|have)\s+(?:a\s+)?grill(?:ing)?\s+(?:session|panel)s?\b")),
+    ("phrase:run grilling skill", re.compile(r"(?i)\b(?:run|use|invoke|start|do)\s+(?:the\s+)?grilling\s+skill\b")),
     ("phrase:design-tree interview", re.compile(r"(?i)\bdesign[\s-]+tree\s+interview\b")),
     ("phrase:interview relentlessly", re.compile(r"(?i)\binterview\s+me\s+relentlessly\b")),
+    ("phrase:interview me about", re.compile(r"(?i)\binterview\s+me\s+about\b")),
+    ("phrase:clarifying questions before coding", re.compile(r"(?i)\bask\s+(?:me\s+)?clarifying\s+questions\s+before\s+(?:coding|implementing|building|starting)\b")),
+    ("phrase:if questions please ask", re.compile(r"(?i)\bif\s+you\s+have\s+(?:any\s+)?questions\b[^.!?\n]{0,120}\bplease\s+ask\b")),
+    ("phrase:poke holes", re.compile(r"(?i)\bpoke\s+holes\s+in\s+(?:this|my|our|the)\s+(?:spec|plan|proposal|design|rfc|architecture|idea)\b")),
+    ("phrase:stress-test plan", re.compile(r"(?i)\b(?:stress|pressure)[\s-]+test\s+(?:this|my|our|the)\s+(?:spec|plan|proposal|design|rfc|architecture|thinking|idea)\b")),
+    ("phrase:devils advocate", re.compile(r"(?i)\bplay\s+devil'?s\s+advocate\b")),
 )
 
 SOFT_GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("phrase:grilling", re.compile(r"(?i)\bgrilling\b")),
-    ("phrase:grill panel", re.compile(r"(?i)\bgrill[\s-]+(?:panel|session)s?\b")),
+    ("phrase:grilling topic", re.compile(r"(?i)(?:^|[.!?]\s+)grilling\s+(?:the|our|my|this)\b")),
+    ("phrase:grill panel", re.compile(r"(?i)\bgrill(?:ing)?[\s-]+(?:panel|session)s?\b")),
 )
 
 GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -111,12 +155,14 @@ GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 META_GRILL_ARTIFACT_RX = re.compile(
     r"(?i)\b(?:"
-    r"hooks?|scripts?|skills?|readme(?:\.md)?|plugins?|cli|subcommands?|"
+    r"hooks?|scripts?|readme(?:\.md)?|plugins?|cli|subcommands?|"
     r"regex(?:es)?|unit\s*tests?|regression\s+tests?|test\s+suites?|"
     r"grill[\s_-]+panel(?:[\s_-]+hook)?(?:\.py)?|test_grill_panel(?:_hook)?(?:\.py)?|"
     r"grill_state\.json|detect_grill_mode|"
-    r"grill(?:ing)?[\s_-]+(?:sub[\s-]?agents?|agents?|detectors?|triggers?|tooling)"
+    r"grill(?:ing)?[\s_-]+(?:sub[\s-]?agents?|agents?|detectors?|triggers?|tooling)|"
+    r"grilling\s+board|onboarding\s+interview"
     r")\b"
+    r"|\b(?:aren't|are\s+not|no|without)\s+further\s+['\"]?grilling['\"]?\b"
 )
 META_GRILL_ACTION_RX = re.compile(
     r"(?i)(?:"
@@ -157,22 +203,27 @@ META_GRILL_ACTION_RX = re.compile(
     r"|"
     r"\bdone\s+as\s+(?:a\s+)?(?:hook|script|skill|cli|tool|plugin)\b"
     r"|"
+    r"\bgrilling\s+skills?\s+(?:is|are|was|were|broken|buggy|failing|failed|missing|not)\b"
+    r"|"
     r"\bnote\s+in\s+(?:the\s+)?readme\b"
     r")"
 )
 NEGATED_GRILL_RX = re.compile(
     r"(?i)(?:"
     r"\b(?:no|not|without|skip|stop|cancel|disable|avoid|never|hold\s+off\s+on)\s+"
-    r"(?:a\s+|any\s+|more\s+)?(?:grill(?:ing)?(?:\s+(?:sessions?|panels?))?|grill\s+(?:me|us|this))\b"
+    r"(?:a\s+|any\s+|more\s+|the\s+|this\s+|our\s+|my\s+)?"
+    r"(?:grill(?:ing)?(?:\s+(?:sessions?|panels?))?|grill\s+(?:me|us|this))\b"
     r"|"
     r"\b(?:did(?:n't|\s+not)|do(?:n't|\s+not)|does(?:n't|\s+not)|not|never|won't|will\s+not)\s+"
     r"(?:ask\s+for|want|need|mean|request|intend|do|start|run|open|begin|have)\s+"
-    r"(?:a\s+|any\s+|to\s+(?:do|start|run|open|begin|have)\s+(?:a\s+)?)?"
+    r"(?:a\s+|any\s+|the\s+|this\s+|to\s+(?:do|start|run|open|begin|have)\s+(?:a\s+|the\s+)?)?"
     r"grill(?:ing)?(?:\s+(?:sessions?|panels?))?\b"
     r"|"
     r"\b(?:did(?:n't|\s+not)|do(?:n't|\s+not)|please\s+do(?:n't|\s+not))\s+grill\s+(?:me|us|this)\b"
     r"|"
     r"\bno\s+need\s+(?:to\s+(?:do\s+(?:a\s+)?|start\s+(?:a\s+)?)?|for\s+(?:a\s+)?)?grill(?:ing)?\b"
+    r"|"
+    r"\b(?:do(?:n't|\s+not)|no|skip|without|stop)\s+(?:ask(?:ing)?\s+)?clarifying\s+questions\b"
     r")"
 )
 
@@ -512,6 +563,34 @@ def _is_negated_grill_request(text: str) -> bool:
     return bool(NEGATED_GRILL_RX.search(text))
 
 
+def _strip_wrappers_keep_paths(raw: str) -> str:
+    """Remove Antigravity/Codex metadata blocks while preserving user text and file paths."""
+    cleaned = _METADATA_BLOCK_RX.sub(" ", raw or "")
+    cleaned = _USER_REQUEST_WRAP_RX.sub(" ", cleaned)
+    cleaned = _AGENTS_MD_HEADER_RX.sub(" ", cleaned)
+    return cleaned.strip()
+
+
+def _strip_non_intent_text(raw: str) -> str:
+    """Strip wrappers, code blocks, URLs, and JSON blobs before grill-trigger scanning."""
+    cleaned = _strip_wrappers_keep_paths(raw)
+    cleaned = _FENCED_CODE_RX.sub(" ", cleaned)
+    cleaned = _INLINE_CODE_RX.sub(" ", cleaned)
+    cleaned = _URL_RX.sub(" ", cleaned)
+    cleaned = _JSON_OBJECT_RX.sub(" ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _is_non_user_wrapper(raw: str) -> bool:
+    """Return True for compaction summaries, task notifications, and subagent packets."""
+    text = raw or ""
+    return bool(
+        COMPACTION_SUMMARY_RX.search(text)
+        or TASK_NOTIFICATION_RX.search(text)
+        or SUBAGENT_WRAPPER_RX.search(text)
+    )
+
+
 def detect_grill_mode(
     text: str,
     cwd: str = "",
@@ -522,12 +601,23 @@ def detect_grill_mode(
     reasons: list[str] = []
     wf = workflow if isinstance(workflow, dict) else {}
 
+    if _is_non_user_wrapper(raw):
+        return {
+            "is_grill": False,
+            "mode": "none",
+            "reasons": [],
+            "study_dir": "",
+        }
+
+    raw_no_meta = _strip_wrappers_keep_paths(raw)
+    intent_text = _strip_non_intent_text(raw)
+
     hard_reasons: list[str] = []
     explicit_reasons: list[str] = []
     soft_reasons: list[str] = []
 
     for label, rx in HARD_GRILL_TRIGGER_PATTERNS:
-        if rx.search(raw):
+        if rx.search(intent_text):
             hard_reasons.append(label)
 
     wf_mode = str(wf.get("mode") or "").strip().lower()
@@ -535,22 +625,22 @@ def detect_grill_mode(
         hard_reasons.append("workflow:mode=grill")
 
     for label, rx in EXPLICIT_GRILL_TRIGGER_PATTERNS:
-        if rx.search(raw):
+        if rx.search(intent_text):
             explicit_reasons.append(label)
 
     for label, rx in SOFT_GRILL_TRIGGER_PATTERNS:
-        if rx.search(raw):
+        if rx.search(intent_text):
             soft_reasons.append(label)
 
     if hard_reasons:
         reasons.extend(hard_reasons)
         reasons.extend(explicit_reasons)
         reasons.extend(soft_reasons)
-    elif not _is_negated_grill_request(raw):
+    elif not _is_negated_grill_request(intent_text) and not _is_meta_grill_discussion(intent_text):
         if explicit_reasons:
             reasons.extend(explicit_reasons)
             reasons.extend(soft_reasons)
-        elif soft_reasons and not _is_meta_grill_discussion(raw):
+        elif soft_reasons:
             reasons.extend(soft_reasons)
 
     if not reasons:
@@ -562,45 +652,227 @@ def detect_grill_mode(
         }
 
     # Check microlab / experimenter signals
-    study_dir = ""
-    wf_study = str(wf.get("study_dir") or wf.get("studyDir") or "").strip()
-    if wf_study:
-        study_dir = wf_study
-        reasons.append("workflow:study_dir")
-
-    if wf_mode == "microlab" or wf.get("microlab") is True or "microlab" in str(wf.get("domain") or "").lower():
-        reasons.append("workflow:microlab")
-
-    for src_label, candidate in (("prompt", raw), ("cwd", cwd or "")):
-        m = MICROLAB_PATH_RX.search(candidate)
-        if m:
-            if not study_dir:
-                study_dir = m.group(1).rstrip("/.,;:?!")
-            reasons.append(f"{src_label}:microlab_path")
-        elif MICROLAB_DIR_RX.search(candidate):
-            if not study_dir and src_label == "cwd" and candidate:
-                study_dir = candidate
-            reasons.append(f"{src_label}:microlab_dir")
-
-    if cwd and os.path.isfile(os.path.join(cwd, "study.toml")):
-        if not study_dir:
-            study_dir = cwd
-        reasons.append("cwd:study.toml")
-
-    for label, rx in MICROLAB_SIGNAL_PATTERNS:
-        if rx.search(raw):
-            reasons.append(label)
-
-    microlab_reasons = [
-        r for r in reasons
-        if r.startswith(("workflow:study_dir", "workflow:microlab", "prompt:microlab", "cwd:", "keyword:"))
-    ]
+    study_dir, microlab_reasons = _detect_microlab_signals(raw_no_meta, intent_text, cwd, wf)
+    reasons.extend(microlab_reasons)
     mode = "microlab" if microlab_reasons else "general"
     return {
         "is_grill": True,
         "mode": mode,
         "reasons": reasons,
         "study_dir": study_dir,
+    }
+
+
+def _detect_microlab_signals(
+    raw_no_meta: str,
+    intent_text: str,
+    cwd: str,
+    wf: dict[str, Any],
+) -> tuple[str, list[str]]:
+    """Extract study_dir and microlab-signal reason tags from prompt, cwd, and workflow."""
+    study_dir = ""
+    ml_reasons: list[str] = []
+    wf_mode = str(wf.get("mode") or "").strip().lower()
+    wf_study = str(wf.get("study_dir") or wf.get("studyDir") or "").strip()
+    if wf_study:
+        study_dir = wf_study
+        ml_reasons.append("workflow:study_dir")
+
+    if wf_mode == "microlab" or wf.get("microlab") is True or "microlab" in str(wf.get("domain") or "").lower():
+        ml_reasons.append("workflow:microlab")
+
+    for src_label, candidate in (("prompt", raw_no_meta), ("cwd", cwd or "")):
+        m = MICROLAB_PATH_RX.search(candidate)
+        if m:
+            if not study_dir:
+                study_dir = m.group(1).rstrip("/.,;:?!")
+            ml_reasons.append(f"{src_label}:microlab_path")
+        elif MICROLAB_DIR_RX.search(candidate):
+            if not study_dir and src_label == "cwd" and candidate:
+                study_dir = candidate
+            ml_reasons.append(f"{src_label}:microlab_dir")
+
+    if cwd and os.path.isfile(os.path.join(cwd, "study.toml")):
+        if not study_dir:
+            study_dir = cwd
+        ml_reasons.append("cwd:study.toml")
+
+    for label, rx in MICROLAB_SIGNAL_PATTERNS:
+        if rx.search(intent_text):
+            ml_reasons.append(label)
+
+    return study_dir, ml_reasons
+
+
+JEV_GRILL_QUESTIONS: dict[str, Any] = {
+    "grill_intent": {
+        "type": "choice",
+        "instructions": (
+            "Classify whether the user is genuinely asking the assistant to grill/interview them "
+            "or stress-test a plan/spec/experiment right now, versus non-grill work or meta-discussion "
+            "about grill hooks, skills, scripts, compaction summaries, or background notifications."
+        ),
+        "criteria": {
+            "grill_general": (
+                "User asks to be grilled, interviewed, questioned, or have holes poked in a general "
+                "plan, RFC, architecture, or proposal. Examples: "
+                "(1) 'I want to grill about this architecture plan before coding'; "
+                "(2) 'We can actively grill about this now - poke holes in this spec and play devil's advocate'; "
+                "(3) 'Ask me clarifying questions before coding'; "
+                "(4) 'If you have any questions about what's included in this proposal, please ask'; "
+                "(5) 'Run the grilling skill on my rollout plan'."
+            ),
+            "grill_microlab": (
+                "User asks to be grilled or interviewed specifically about a Microlab study, experiment, "
+                "A/B test, study.toml, experimenter/analyst readout, MDE, CUPED, SRM, or scorer/label set. Examples: "
+                "(1) 'Grill me about this experimenter spec in ~/Desktop/Microlab/prompt-eval-v2 before launch'; "
+                "(2) 'Let's do a grilling session on our A/B trial MDE, CUPED readout, and scorer label set'."
+            ),
+            "not_grill": (
+                "Not a request to grill the user: normal coding/debugging, meta-discussion about fixing/testing "
+                "grill hooks/skills/subagents, explicit negations, UI boards/recipes, task notifications, or compaction summaries. Examples: "
+                "(1) 'Another agent caught that NONE of the grilling subagents were working - fix the grill hook'; "
+                "(2) 'When grilling about an experimenter inside microlab, I want this done as a hook or script with a README note'; "
+                "(3) 'Don't ask clarifying questions, just build src/interview/machine.ts'; "
+                "(4) 'Update the Grilling Board layout and check /grilled-chicken-recipe; there aren't further grilling steps'; "
+                "(5) '<task-notification> background test finished </task-notification> This session is being continued from a previous conversation'."
+            ),
+        },
+    }
+}
+
+
+def load_typesafe_api_key(env_path: Path | None = None) -> str:
+    """Load TYPESAFE_API_KEY from environment or ~/.secrets/models.env."""
+    env_key = os.environ.get("TYPESAFE_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    p = (env_path or DEFAULT_ENV_PATH).expanduser()
+    if not p.is_file():
+        return ""
+    try:
+        for raw_line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[len("export "):].strip()
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "TYPESAFE_API_KEY":
+                val = v.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+                    val = val[1:-1]
+                return val.strip()
+    except OSError:
+        return ""
+    return ""
+
+
+def prompt_hash(text: str) -> str:
+    """Return a short deterministic SHA-256 prefix for prompt deduplication."""
+    return hashlib.sha256((text or "").strip().encode("utf-8", errors="replace")).hexdigest()[:16]
+
+
+def classify_grill_with_jev(
+    prompt: str,
+    cwd: str = "",
+    workflow: dict[str, Any] | None = None,
+    timeout_s: float = 1.2,
+) -> dict[str, Any]:
+    """Classify grill intent with Jev (jev-1.14.0), falling back offline to detect_grill_mode()."""
+    raw = prompt or ""
+    det = detect_grill_mode(raw, cwd=cwd, workflow=workflow)
+
+    def _fallback(reason: str, latency_ms: int = 0) -> dict[str, Any]:
+        choice = (
+            "grill_microlab"
+            if det["mode"] == "microlab"
+            else ("grill_general" if det["is_grill"] else "not_grill")
+        )
+        return {
+            "is_grill": bool(det["is_grill"]),
+            "mode": str(det["mode"]),
+            "choice": choice,
+            "source": "offline_fallback",
+            "reason": reason,
+            "latency_ms": latency_ms,
+            "study_dir": str(det.get("study_dir") or ""),
+            "reasons": list(det.get("reasons") or []),
+        }
+
+    if os.environ.get("GRILL_JEV_DISABLED") == "1":
+        return _fallback("jev_disabled")
+
+    api_key = load_typesafe_api_key()
+    if not api_key:
+        return _fallback("missing_api_key")
+
+    cleaned = _strip_wrappers_keep_paths(raw)[:2000].strip()
+    if not cleaned:
+        return _fallback("empty_prompt")
+
+    body = {
+        "state": cleaned,
+        "model": JEV_GRILL_MODEL,
+        "questions": JEV_GRILL_QUESTIONS,
+    }
+    req = urllib.request.Request(
+        JEV_API_URL,
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "roles-core-grill-panel/1.0",
+        },
+        method="POST",
+    )
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            status = resp.status
+            resp_raw = resp.read().decode("utf-8", "replace")
+    except (OSError, urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError) as exc:
+        latency_ms = int((time.monotonic() - t0) * 1000)
+        return _fallback(f"http_error:{type(exc).__name__}", latency_ms=latency_ms)
+
+    latency_ms = int((time.monotonic() - t0) * 1000)
+    if status != 200:
+        return _fallback(f"http_status:{status}", latency_ms=latency_ms)
+
+    try:
+        payload = json.loads(resp_raw)
+        choice = str(payload["answers"]["grill_intent"]["choice"]).strip()
+        if choice not in {"grill_general", "grill_microlab", "not_grill"}:
+            raise ValueError(f"unexpected Jev choice: {choice!r}")
+    except (ValueError, KeyError, TypeError) as exc:
+        return _fallback(f"bad_reply:{type(exc).__name__}", latency_ms=latency_ms)
+
+    is_grill = choice in {"grill_general", "grill_microlab"}
+    mode = "microlab" if choice == "grill_microlab" else ("general" if choice == "grill_general" else "none")
+    study_dir = ""
+    if is_grill:
+        wf = workflow if isinstance(workflow, dict) else {}
+        study_dir, ml_reasons = _detect_microlab_signals(
+            _strip_wrappers_keep_paths(raw),
+            _strip_non_intent_text(raw),
+            cwd,
+            wf,
+        )
+        if ml_reasons or det["mode"] == "microlab":
+            mode = "microlab"
+        if not study_dir:
+            study_dir = str(det.get("study_dir") or "")
+    return {
+        "is_grill": is_grill,
+        "mode": mode,
+        "choice": choice,
+        "source": "jev",
+        "reason": "jev_classified",
+        "latency_ms": latency_ms,
+        "study_dir": study_dir,
+        "reasons": [f"jev:{choice}"],
     }
 
 
@@ -848,6 +1120,35 @@ def ensure_round(state: dict[str, Any], round_num: int) -> dict[str, Any]:
             q_seats = [GENERAL_QUESTIONER_SUBROLE]
         rounds[key] = make_empty_round(int(round_num), topic=str(state.get("topic") or ""), questioner_seats=q_seats)
     return rounds[key]
+
+
+def advance_round_if_answered(state: dict[str, Any]) -> bool:
+    """Advance to round k+1 when round k was asked/answered (and revealed in microlab)."""
+    if not state or not state.get("active"):
+        return False
+    k = int(state.get("current_round") or 1)
+    r = ensure_round(state, k)
+    mode = str(state.get("mode") or "general")
+    answered = bool(r.get("asked_user") or r.get("drake_answered") or r.get("drake_answers"))
+    if not answered:
+        return False
+    if mode == "microlab" and not r.get("revealed"):
+        return False
+    new_round = k + 1
+    state["current_round"] = new_round
+    exp_n = int(state.get("experimenter_n") or 2)
+    topic = str(state.get("topic") or "")
+    if mode == "microlab":
+        q_seats = select_questioner_subroles(
+            f"{topic} {' '.join(state.get('materials') or [])} {state.get('study_dir', '')}",
+            experimenter_n=exp_n,
+        )
+    else:
+        q_seats = [GENERAL_QUESTIONER_SUBROLE]
+    state.setdefault("rounds", {})[str(new_round)] = make_empty_round(
+        new_round, topic=topic, questioner_seats=q_seats
+    )
+    return True
 
 
 def load_state(state_path: Path) -> dict[str, Any] | None:

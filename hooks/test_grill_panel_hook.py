@@ -685,6 +685,193 @@ class TestAntigravityHook(unittest.TestCase):
                 self.assertEqual(out, {}, msg=prompt)
                 self.assertFalse(st.exists(), msg=prompt)
 
+    def test_subagent_wrappers_and_compaction_ignored(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            wrappers = (
+                "SUB-GOAL (SG-42) | role=builder\n/grill-me on auth",
+                "[Message] timestamp=2026-12-08T19:00:00Z sender=parent content=/grill-me",
+                "This session is being continued from a previous conversation.\n/grill-me",
+                "<task-notification><task-id>t9</task-id>/grill-me</task-notification>",
+            )
+            for idx, prompt in enumerate(wrappers):
+                rc, out, err = run_hook(
+                    {
+                        "hookEventName": "PreInvocation",
+                        "conversationId": f"c-wrap-{idx}",
+                        "artifactDirectoryPath": td,
+                        "lastUserInput": prompt,
+                    },
+                    state_path=st,
+                    extra_env={"GRILL_JEV_DISABLED": "1"},
+                )
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, {}, msg=prompt)
+                self.assertFalse(st.exists(), msg=prompt)
+
+    def test_prompt_hash_dedup_and_general_round2_auto_advance(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            env = {"GRILL_JEV_DISABLED": "1"}
+            p1 = "Run the grilling skill on my auth plan"
+            rc, out, err = run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "c-r2",
+                    "artifactDirectoryPath": td,
+                    "lastUserInput": p1,
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(rc, 0, msg=err)
+            self.assertIn("injectSteps", (out or {}))
+
+            _, out, _ = run_hook(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": "c-r2",
+                    "toolCall": {
+                        "name": "invoke_subagent",
+                        "args": {
+                            "TypeName": "analyst",
+                            "Model": "inherit",
+                            "Prompt": "[grill-questioner: round=1 role=analyst subrole=analyst-objective]\nAnalyze auth.",
+                        },
+                    },
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(out, {"decision": "allow"})
+
+            _, out, _ = run_hook(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": "c-r2",
+                    "toolCall": {"name": "ask_question", "args": {"questions": [{"question": "Q1?"}]}},
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(out, {"decision": "allow"})
+
+            # Same prompt hash after asked_user=True stays Round 1
+            run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "c-r2",
+                    "artifactDirectoryPath": td,
+                    "lastUserInput": p1,
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(json.loads(st.read_text(encoding="utf-8"))["current_round"], 1)
+
+            # New user turn advances to Round 2 and requires fresh Round 2 questioner
+            run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "c-r2",
+                    "artifactDirectoryPath": td,
+                    "lastUserInput": "Use JWT rotation, what next?",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(json.loads(st.read_text(encoding="utf-8"))["current_round"], 2)
+
+            _, out, _ = run_hook(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": "c-r2",
+                    "toolCall": {"name": "ask_question", "args": {"questions": [{"question": "Q2?"}]}},
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            assert out is not None
+            self.assertEqual(out["decision"], "deny")
+            self.assertIn("Round 2 (general) gate unmet", out["reason"])
+
+            run_hook(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": "c-r2",
+                    "toolCall": {
+                        "name": "invoke_subagent",
+                        "args": {
+                            "TypeName": "analyst",
+                            "Model": "inherit",
+                            "Prompt": "[grill-questioner: round=2 role=analyst subrole=analyst-objective]\nDeepen auth.",
+                        },
+                    },
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            _, out, _ = run_hook(
+                {
+                    "hookEventName": "PreToolUse",
+                    "conversationId": "c-r2",
+                    "toolCall": {"name": "ask_question", "args": {"questions": [{"question": "Q2?"}]}},
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(out, {"decision": "allow"})
+
+    def test_antigravity_stop_blocks_plain_text_grill_with_one_retry_valve(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            env = {"GRILL_JEV_DISABLED": "1"}
+            run_hook(
+                {
+                    "hookEventName": "PreInvocation",
+                    "conversationId": "c-stop",
+                    "artifactDirectoryPath": td,
+                    "lastUserInput": "poke holes in this spec",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+
+            stop_payload = {
+                "hookEventName": "Stop",
+                "conversationId": "c-stop",
+                "artifactDirectoryPath": td,
+                "terminationReason": "NO_TOOL_CALL",
+                "lastAssistantMessage": "1. What is the cache TTL?\n2. What is the eviction policy?",
+            }
+            rc, out, err = run_hook(stop_payload, state_path=st, extra_env=env)
+            self.assertEqual(rc, 0, msg=err)
+            assert out is not None
+            self.assertEqual(out["decision"], "continue")
+            self.assertIn("ask_question", out["reason"])
+
+            # 1-retry safety valve: second Stop in same round allows
+            rc2, out2, _ = run_hook(stop_payload, state_path=st, extra_env=env)
+            self.assertEqual(rc2, 0)
+            self.assertEqual(out2, {})
+
+            # continuationActive=True or non-NO_TOOL_CALL always allows
+            data = json.loads(st.read_text(encoding="utf-8"))
+            data["rounds"]["1"]["stop_block_count"] = 0
+            st.write_text(json.dumps(data), encoding="utf-8")
+            _, out_cont, _ = run_hook(
+                {**stop_payload, "continuationActive": True},
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(out_cont, {})
+            _, out_max, _ = run_hook(
+                {**stop_payload, "terminationReason": "MAX_TOKENS"},
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(out_max, {})
+
 
 class TestClaudeCodeHook(unittest.TestCase):
     def test_non_grill_ask_user_question_allows_silently(self) -> None:
@@ -998,6 +1185,110 @@ class TestClaudeCodeHook(unittest.TestCase):
             )
             self.assertEqual(out, {"decision": "allow"})
             self.assertFalse(st.exists())
+
+    def test_claude_code_microlab_round2_auto_advance_only_after_reveal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            env = {"GRILL_JEV_DISABLED": "1"}
+            run_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": "s-r2",
+                    "cwd": td,
+                    "prompt": "/grill-me on this microlab A/B experiment",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            state = json.loads(st.read_text(encoding="utf-8"))
+            state["rounds"]["1"]["asked_user"] = True
+            state["rounds"]["1"]["drake_answered"] = True
+            state["rounds"]["1"]["revealed"] = False
+            st.write_text(json.dumps(state), encoding="utf-8")
+
+            # Before reveal: stays Round 1
+            run_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": "s-r2",
+                    "cwd": td,
+                    "prompt": "My answer is 5% MDE.",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(json.loads(st.read_text(encoding="utf-8"))["current_round"], 1)
+
+            # After reveal: next turn advances to Round 2 and requires Round 2 questioners
+            state = json.loads(st.read_text(encoding="utf-8"))
+            state["rounds"]["1"]["revealed"] = True
+            st.write_text(json.dumps(state), encoding="utf-8")
+            run_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": "s-r2",
+                    "cwd": td,
+                    "prompt": "Proceed to deeper follow-ups.",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertEqual(json.loads(st.read_text(encoding="utf-8"))["current_round"], 2)
+
+            _, out, _ = run_hook(
+                {
+                    "hook_event_name": "PreToolUse",
+                    "session_id": "s-r2",
+                    "tool_name": "AskUserQuestion",
+                    "tool_input": {"questions": [{"question": "Round 2 Q?"}]},
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            assert out is not None
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertIn("Round 2 (microlab)", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_claude_code_stop_blocks_plain_text_grill_and_allows_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            env = {"GRILL_JEV_DISABLED": "1"}
+            run_hook(
+                {
+                    "hook_event_name": "UserPromptSubmit",
+                    "session_id": "s-stop",
+                    "cwd": td,
+                    "prompt": "stress-test my plan",
+                },
+                state_path=st,
+                extra_env=env,
+            )
+            stop_payload = {
+                "hook_event_name": "Stop",
+                "session_id": "s-stop",
+                "last_assistant_message": "❓ Q1: Which DB engine?\n- Postgres\n- SQLite",
+            }
+            rc, out, err = run_hook(stop_payload, state_path=st, extra_env=env)
+            self.assertEqual(rc, 0, msg=err)
+            assert out is not None
+            self.assertEqual(out["decision"], "block")
+            self.assertIn("AskUserQuestion", out["reason"])
+
+            # stop_hook_active=True allows cleanly
+            _, out_active, _ = run_hook(
+                {**stop_payload, "stop_hook_active": True},
+                state_path=st,
+                extra_env=env,
+            )
+            self.assertIsNone(out_active)
+
+            # asked_user=True also allows cleanly even with stop_block_count reset
+            state = json.loads(st.read_text(encoding="utf-8"))
+            state["rounds"]["1"]["stop_block_count"] = 0
+            state["rounds"]["1"]["asked_user"] = True
+            st.write_text(json.dumps(state), encoding="utf-8")
+            _, out_asked, _ = run_hook(stop_payload, state_path=st, extra_env=env)
+            self.assertIsNone(out_asked)
 
 
 if __name__ == "__main__":

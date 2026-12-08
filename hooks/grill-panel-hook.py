@@ -177,15 +177,26 @@ def _is_antigravity_subagent(transcript_path: str, last_user_input: str) -> bool
                         return True
         except Exception:
             pass
-    stripped = (last_user_input or "").lstrip()
-    if stripped.startswith("[Message]") or "[Message] timestamp=" in stripped[:200]:
+    text = last_user_input or ""
+    stripped = text.lstrip()
+    if stripped.startswith("[Message]") or "[Message] timestamp=" in stripped[:250]:
+        return True
+    if re.search(r"(?is)(?:\bSUB-GOAL\s*\(SG-\d+\)|\[Message\][^\n]*\bsender=)", text[:800]):
         return True
     return False
 
 
 def is_subagent(payload: dict[str, Any], runtime: str) -> bool:
     if runtime == "claude_code":
-        return bool(payload.get("agent_id"))
+        if payload.get("agent_id"):
+            return True
+        tp = str(payload.get("transcript_path") or "")
+        if "/subagents/" in tp or "\\subagents\\" in tp:
+            return True
+        prompt = str(payload.get("prompt") or "")
+        if re.search(r"(?is)(?:\bSUB-GOAL\s*\(SG-\d+\)|\[Message\][^\n]*\bsender=)", prompt[:800]):
+            return True
+        return False
     tp = str(payload.get("transcriptPath") or "")
     last_in = str(payload.get("lastUserInput") or "")
     return _is_antigravity_subagent(tp, last_in)
@@ -316,6 +327,12 @@ def _out_post_tool(runtime: str, message: str) -> dict[str, Any] | None:
     }
 
 
+def _out_stop_block(runtime: str, reason: str) -> dict[str, Any]:
+    if runtime == "antigravity":
+        return {"decision": "continue", "reason": reason}
+    return {"decision": "block", "reason": reason}
+
+
 def _parse_tag_kv(tag_body: str) -> dict[str, str]:
     return {k.lower(): v for k, v in TAG_KV_RX.findall(tag_body)}
 
@@ -392,6 +409,9 @@ def handle_prompt_submit(
         return _out_noop(runtime)
 
     prompt = extract_latest_user_prompt(payload, runtime)
+    if not prompt.strip() or gp._is_non_user_wrapper(prompt):
+        return _out_noop(runtime)
+
     state_path = resolve_state_path(payload, runtime)
 
     if OPT_OUT_RX.search(prompt):
@@ -407,21 +427,40 @@ def handle_prompt_submit(
 
     cwd = str(payload.get("cwd") or "")
     wf = load_workflow_json(payload, runtime)
+    p_hash = gp.prompt_hash(prompt)
+    existing = gp.load_state(state_path)
+
+    if existing and existing.get("active") and existing.get("last_prompt_hash") == p_hash:
+        msg = _build_protocol_reminder(
+            state=existing,
+            state_path=state_path,
+            script_path=script_path,
+            runtime=runtime,
+        )
+        return _out_inject_prompt(runtime, msg)
+
     detected = gp.detect_grill_mode(prompt, cwd=cwd, workflow=wf)
+    is_hard = any(
+        str(r).startswith(("slash:", "xml:", "workflow:mode=grill"))
+        for r in (detected.get("reasons") or [])
+    )
+
+    if not (existing and existing.get("active")) and not is_hard:
+        intent_clean = gp._strip_non_intent_text(prompt)
+        if not gp._is_negated_grill_request(intent_clean) and not gp._is_meta_grill_discussion(intent_clean):
+            jev_res = gp.classify_grill_with_jev(prompt, cwd=cwd, workflow=wf, timeout_s=1.2)
+            if jev_res.get("source") == "jev":
+                detected = jev_res
 
     def _sync(st: dict[str, Any] | None) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
         changed = False
-        if detected["is_grill"]:
-            if st is None or not st.get("active"):
-                st = gp.make_initial_state(
-                    mode=detected["mode"],
-                    topic=prompt[:400].strip(),
-                    materials=[detected["study_dir"]] if detected["study_dir"] else [],
-                    experimenter_n=2,
-                    study_dir=detected["study_dir"],
-                )
+        if st is not None and st.get("active"):
+            if st.get("last_prompt_hash") != p_hash:
+                if gp.advance_round_if_answered(st):
+                    changed = True
+                st["last_prompt_hash"] = p_hash
                 changed = True
-            else:
+            if detected.get("is_grill"):
                 if st.get("mode") == "general" and detected["mode"] == "microlab":
                     st["mode"] = "microlab"
                     k = int(st.get("current_round") or 1)
@@ -434,6 +473,16 @@ def handle_prompt_submit(
                 if detected["study_dir"] and not st.get("study_dir"):
                     st["study_dir"] = detected["study_dir"]
                     changed = True
+        elif detected.get("is_grill"):
+            st = gp.make_initial_state(
+                mode=detected["mode"],
+                topic=prompt[:400].strip(),
+                materials=[detected["study_dir"]] if detected["study_dir"] else [],
+                experimenter_n=2,
+                study_dir=detected["study_dir"],
+            )
+            st["last_prompt_hash"] = p_hash
+            changed = True
         return (st if changed else None), st
 
     state = gp.mutate_state(state_path, _sync)
@@ -696,7 +745,7 @@ def handle_post_ask_user(
 ) -> dict[str, Any] | None:
     state_path = resolve_state_path(payload, runtime)
     state = gp.load_state(state_path)
-    if not state or not state.get("active") or state.get("mode") != "microlab":
+    if not state or not state.get("active"):
         return _out_noop(runtime)
 
     k = int(state.get("current_round") or 1)
@@ -709,6 +758,9 @@ def handle_post_ask_user(
 
     gp.mutate_state(state_path, _mark_answered)
 
+    if state.get("mode") != "microlab":
+        return _out_noop(runtime)
+
     cli = str(script_path) if script_path else "grill-panel.py"
     msg = (
         f"[grill-panel] Drake has answered round {k} (microlab double-blind mode).\n"
@@ -719,6 +771,152 @@ def handle_post_ask_user(
         f"(Drake vs Experimenter 1 vs Experimenter 2 vs Analyst 1 vs Analyst 2) before calling `{cli} next-round --state {state_path}`."
     )
     return _out_post_tool(runtime, msg)
+
+
+def _extract_claude_assistant_text(row: dict[str, Any]) -> str:
+    msg = row.get("message")
+    if isinstance(msg, dict):
+        content = msg.get("content")
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            parts: list[str] = []
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+            if parts:
+                return "\n".join(parts)
+    return _extract_row_text(row)
+
+
+def _extract_last_assistant_message(payload: dict[str, Any], runtime: str) -> str:
+    for key in ("last_assistant_message", "lastAssistantMessage", "assistantMessage", "response"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+
+    tp = str((payload.get("transcriptPath") if runtime == "antigravity" else payload.get("transcript_path")) or "")
+    if not tp:
+        return ""
+    p = Path(tp)
+    if runtime == "antigravity" and p.name == "transcript.jsonl":
+        full = p.with_name("transcript_full.jsonl")
+        if full.is_file():
+            p = full
+    if not p.is_file():
+        return ""
+    try:
+        size = p.stat().st_size
+        max_bytes = 512 * 1024
+        with open(p, "rb") as f:
+            if size > max_bytes:
+                f.seek(size - max_bytes)
+                f.readline()
+            raw_lines = f.read().decode("utf-8", errors="replace").splitlines()
+        for line in reversed(raw_lines):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except Exception:
+                continue
+            if not isinstance(row, dict):
+                continue
+            typ = str(row.get("type") or "").upper()
+            src = str(row.get("source") or "").upper()
+            role = str(row.get("role") or (row.get("message") or {}).get("role") or "").lower()
+            if runtime == "claude_code":
+                if row.get("type") == "assistant" or role == "assistant":
+                    txt = _extract_claude_assistant_text(row)
+                    if txt.strip():
+                        return txt
+            else:
+                if role == "assistant" or src == "MODEL" or typ in ("MODEL_RESPONSE", "ASSISTANT_MESSAGE", "RESPONSE", "TEXT"):
+                    txt = _extract_row_text(row)
+                    if txt.strip():
+                        return txt
+    except Exception:
+        return ""
+    return ""
+
+
+def _looks_like_plain_text_grill(text: str) -> bool:
+    if not text or not text.strip():
+        return False
+    if "❓" in text:
+        return True
+    if re.search(r"(?m)^\s*(?:\*\*)?Q\d+(?:\*\*)?\s*[-:]", text):
+        return True
+    if "➡️" in text and "?" in text:
+        return True
+    list_qs = re.findall(r"(?m)^\s*(?:[-*•]|\d+[.)]|Q\d+[:.\s-])[^\n]{5,}\?\s*$", text)
+    if list_qs:
+        return True
+    q_lines = re.findall(r"(?m)^[^\n]{8,}\?\s*$", text)
+    return len(q_lines) >= 2
+
+
+def handle_stop(
+    payload: dict[str, Any],
+    runtime: str,
+    gp: ModuleType,
+    script_path: Path | None,
+) -> dict[str, Any] | None:
+    if is_subagent(payload, runtime):
+        return _out_noop(runtime)
+    if runtime == "antigravity":
+        term = str(payload.get("terminationReason") or "").strip().upper()
+        if term and term != "NO_TOOL_CALL":
+            return _out_noop(runtime)
+        if payload.get("continuationActive"):
+            return _out_noop(runtime)
+    else:
+        if payload.get("stop_hook_active"):
+            return _out_noop(runtime)
+
+    state_path = resolve_state_path(payload, runtime)
+    state = gp.load_state(state_path)
+    if not state or not state.get("active"):
+        return _out_noop(runtime)
+
+    k = int(state.get("current_round") or 1)
+    r = gp.ensure_round(state, k)
+    if int(r.get("stop_block_count") or 0) >= 1 or r.get("asked_user"):
+        return _out_noop(runtime)
+
+    last_msg = _extract_last_assistant_message(payload, runtime)
+    if not _looks_like_plain_text_grill(last_msg):
+        return _out_noop(runtime)
+
+    def _inc_stop(st: dict[str, Any] | None) -> tuple[dict[str, Any] | None, None]:
+        if st is None:
+            return None, None
+        rnd = gp.ensure_round(st, k)
+        rnd["stop_block_count"] = int(rnd.get("stop_block_count") or 0) + 1
+        return st, None
+
+    gp.mutate_state(state_path, _inc_stop)
+
+    ask_tool = "ask_question" if runtime == "antigravity" else "AskUserQuestion"
+    cli = str(script_path) if script_path else "grill-panel.py"
+    mode = str(state.get("mode") or "general")
+    q_seats = {
+        str(d.get("seat") or d.get("subrole") or d.get("role") or "")
+        for d in (r.get("questioners_dispatched") or [])
+        if isinstance(d, dict)
+    } - {""}
+    seat_hint = ""
+    if not q_seats:
+        seat_hint = (
+            f" First dispatch the required Round {k} Neon `[grill-questioner: round={k} ...]` "
+            f"subagent(s) (see `{cli} status --state {state_path}`)."
+        )
+    reason = (
+        f"[grill-panel] Plain-text grill questions detected on Stop during active Round {k} ({mode})."
+        f"{seat_hint} Deliver all grill questions via `{ask_tool}` instead of ending the turn in plain text."
+    )
+    return _out_stop_block(runtime, reason)
 
 
 def handle(payload: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
@@ -756,6 +954,9 @@ def handle(payload: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
         if tool_name in ("ask_question", "AskUserQuestion"):
             return runtime, handle_post_ask_user(payload, runtime, gp, script_path)
         return runtime, _out_noop(runtime)
+
+    if event == "Stop":
+        return runtime, handle_stop(payload, runtime, gp, script_path)
 
     return runtime, _out_noop(runtime)
 

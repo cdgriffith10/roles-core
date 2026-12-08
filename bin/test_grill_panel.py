@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
 BIN_SCRIPT = Path(__file__).resolve().parent / "grill-panel.py"
 
@@ -211,6 +214,63 @@ class TestDetectGrillMode(unittest.TestCase):
             "Fix the checkout flow in a grilling session",
         )
         for text in general_cases:
+            res = gp.detect_grill_mode(text)
+            self.assertTrue(res["is_grill"], msg=text)
+            self.assertEqual(res["mode"], "general", msg=text)
+
+    def test_non_user_wrappers_and_non_intent_stripping(self) -> None:
+        rejected = (
+            "This session is being continued from a previous conversation.\n/grill-me",
+            '{"isCompactSummary": true, "prompt": "/grill-me"}',
+            "<task-notification><task-id>t1</task-id>/grill-me on auth</task-notification>",
+            "SUB-GOAL (SG-12) | role=builder\n/grill-me on auth",
+            "[Message] timestamp=2026-12-08T19:00:00Z sender=parent content=/grill-me",
+            "Review this snippet:\n```\n/grill-me on auth\n```",
+            "Check the `/grill-me` command in docs",
+            "See https://example.com/grilled-chicken-recipe and https://example.com/grill-me",
+            'Payload: {"command": "/grill-me", "mode": "general"}',
+        )
+        for text in rejected:
+            res = gp.detect_grill_mode(text)
+            self.assertFalse(res["is_grill"], msg=text)
+            self.assertEqual(res["mode"], "none", msg=text)
+
+    def test_meta_and_negation_reject_both_soft_and_explicit(self) -> None:
+        rejected = (
+            "I want to confirm that grilling sessions are auto-invoking another agent, right?",
+            "fix the grill hook",
+            "Another agent caught that NONE of the grilling subagents were working",
+            "don't ask clarifying questions, just build",
+            "don't ask clarifying questions before coding, just build",
+            "There aren't further 'grilling' steps",
+            "There aren't further 'grilling' sessions",
+            "Update the Grilling Board layout",
+            "Onboarding interview flow",
+            "Refactor src/interview/machine.ts",
+            "Do not grill me on this, just implement the fix",
+            "Skip the grilling session and fix the bug",
+        )
+        for text in rejected:
+            res = gp.detect_grill_mode(text)
+            self.assertFalse(res["is_grill"], msg=text)
+            self.assertEqual(res["mode"], "none", msg=text)
+
+    def test_positive_drake_and_general_user_phrases(self) -> None:
+        positives = (
+            "Run the grilling skill",
+            "Let's grill about the rollout architecture",
+            "I am ready to grill on this spec",
+            "Can we *grill* on this design?",
+            "Let's do a grill-me on the schema",
+            "<command-name>/grilling</command-name>",
+            "/grilltest2 on this change",
+            "interview me about the rollout architecture",
+            "ask me clarifying questions before coding",
+            "poke holes in this spec",
+            "stress-test my plan",
+            "play devil's advocate on this proposal",
+        )
+        for text in positives:
             res = gp.detect_grill_mode(text)
             self.assertTrue(res["is_grill"], msg=text)
             self.assertEqual(res["mode"], "general", msg=text)
@@ -547,6 +607,92 @@ class TestCliLifecycle(unittest.TestCase):
             rev_force = run_cli("reveal", "--state", str(m3_state), "--force")
             self.assertEqual(rev_force.returncode, 0, msg=rev_force.stderr)
             self.assertIn("Experimenter 3", rev_force.stdout)
+
+
+class TestRoundAdvanceAndJevClassifier(unittest.TestCase):
+    def test_advance_round_if_answered_general_and_microlab(self) -> None:
+        gen = gp.make_initial_state(mode="general", topic="Auth plan")
+        self.assertFalse(gp.advance_round_if_answered(gen))
+        self.assertEqual(gen["current_round"], 1)
+
+        gen["rounds"]["1"]["asked_user"] = True
+        self.assertTrue(gp.advance_round_if_answered(gen))
+        self.assertEqual(gen["current_round"], 2)
+        self.assertEqual(gen["rounds"]["2"]["questioner_seats_required"], ["analyst-objective"])
+
+        ml = gp.make_initial_state(mode="microlab", topic="MDE and CUPED readout")
+        ml["rounds"]["1"]["asked_user"] = True
+        ml["rounds"]["1"]["drake_answered"] = True
+        self.assertFalse(gp.advance_round_if_answered(ml))
+        self.assertEqual(ml["current_round"], 1)
+
+        ml["rounds"]["1"]["revealed"] = True
+        self.assertTrue(gp.advance_round_if_answered(ml))
+        self.assertEqual(ml["current_round"], 2)
+        self.assertEqual(len(ml["rounds"]["2"]["questioner_seats_required"]), 2)
+
+    def test_classify_grill_with_jev_disabled_and_missing_key(self) -> None:
+        with mock.patch.dict(os.environ, {"GRILL_JEV_DISABLED": "1"}, clear=False):
+            res = gp.classify_grill_with_jev("poke holes in this spec")
+        self.assertTrue(res["is_grill"])
+        self.assertEqual(res["mode"], "general")
+        self.assertEqual(res["source"], "offline_fallback")
+        self.assertEqual(res["reason"], "jev_disabled")
+
+        clean_env = {k: v for k, v in os.environ.items() if k not in {"GRILL_JEV_DISABLED", "TYPESAFE_API_KEY"}}
+        with (
+            mock.patch.dict(os.environ, clean_env, clear=True),
+            mock.patch.object(gp, "load_typesafe_api_key", return_value=""),
+        ):
+            res_nokey = gp.classify_grill_with_jev("fix the grill hook")
+        self.assertFalse(res_nokey["is_grill"])
+        self.assertEqual(res_nokey["source"], "offline_fallback")
+        self.assertEqual(res_nokey["reason"], "missing_api_key")
+
+    def test_classify_grill_with_jev_mocked_responses_and_error_fallback(self) -> None:
+        class _FakeResp:
+            status = 200
+
+            def __init__(self, choice: str) -> None:
+                self._payload = json.dumps({"answers": {"grill_intent": {"choice": choice}}}).encode("utf-8")
+
+            def read(self) -> bytes:
+                return self._payload
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *_args: object) -> None:
+                return None
+
+        clean_env = {k: v for k, v in os.environ.items() if k != "GRILL_JEV_DISABLED"}
+        with (
+            mock.patch.dict(os.environ, clean_env, clear=True),
+            mock.patch.object(gp, "load_typesafe_api_key", return_value="test-key"),
+        ):
+            with mock.patch.object(gp.urllib.request, "urlopen", return_value=_FakeResp("grill_general")):
+                r1 = gp.classify_grill_with_jev("Walk me through risks on ~/Desktop/Microlab/demo-study")
+            self.assertTrue(r1["is_grill"])
+            self.assertEqual(r1["mode"], "microlab")
+            self.assertEqual(r1["study_dir"], "~/Desktop/Microlab/demo-study")
+            self.assertEqual(r1["source"], "jev")
+
+            with mock.patch.object(gp.urllib.request, "urlopen", return_value=_FakeResp("not_grill")):
+                r2 = gp.classify_grill_with_jev("Let's grill about nothing")
+            self.assertFalse(r2["is_grill"])
+            self.assertEqual(r2["mode"], "none")
+            self.assertEqual(r2["source"], "jev")
+
+            with mock.patch.object(
+                gp.urllib.request,
+                "urlopen",
+                side_effect=urllib.error.URLError("offline"),
+            ):
+                r3 = gp.classify_grill_with_jev("stress-test my plan")
+            self.assertTrue(r3["is_grill"])
+            self.assertEqual(r3["mode"], "general")
+            self.assertEqual(r3["source"], "offline_fallback")
+            self.assertEqual(r3["reason"], "http_error:URLError")
 
 
 if __name__ == "__main__":
