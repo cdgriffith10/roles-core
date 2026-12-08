@@ -187,6 +187,65 @@ class TestFolderEnvGuard(unittest.TestCase):
         )
         self.assertEqual(bash_esc["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_antigravity_tool_call_args_denies_out_of_scope_path(self):
+        # fails if Antigravity toolCall.args (real payload key) is ignored and silently allows outside paths
+        (self.proj / ".agent-env.json").write_text(
+            json.dumps({"fs_scope": "cwd", "vaults": [], "network": "finder-only"})
+        )
+        outside = str(self.base / "outside" / "path")
+        payload_main = {
+            "hookEventName": "PreToolUse",
+            "conversationId": "c-agy-args-main",
+            "workspaceRoot": str(self.proj),
+            "toolCall": {"name": "read_file", "args": {"Path": outside}},
+        }
+        rt, out_main = guard.handle(payload_main)
+        self.assertEqual(rt, "antigravity")
+        self.assertEqual(out_main["decision"], "deny")
+        self.assertIn("outside fs_scope", out_main["reason"])
+
+        payload_sub = {
+            "hookEventName": "PreToolUse",
+            "conversationId": "c-agy-args-sub",
+            "workspaceRoot": str(self.proj),
+            "agentRole": "builder",
+            "toolCall": {"name": "read_file", "args": {"Path": "/outside/path"}},
+        }
+        _, out_sub = guard.handle(payload_sub)
+        self.assertEqual(out_sub["decision"], "deny")
+
+        # JSON-string args also enforced cleanly
+        payload_str = {
+            "hookEventName": "PreToolUse",
+            "conversationId": "c-agy-args-str",
+            "workspaceRoot": str(self.proj),
+            "toolCall": {"name": "read_file", "args": json.dumps({"Path": outside})},
+        }
+        _, out_str = guard.handle(payload_str)
+        self.assertEqual(out_str["decision"], "deny")
+
+        # In-scope toolCall.args.Path is allowed
+        payload_in = {
+            "hookEventName": "PreToolUse",
+            "conversationId": "c-agy-args-in",
+            "workspaceRoot": str(self.proj),
+            "toolCall": {"name": "read_file", "args": {"Path": str(self.proj / "ok.py")}},
+        }
+        _, out_in = guard.handle(payload_in)
+        self.assertEqual(out_in, {"decision": "allow"})
+
+        # Top-level toolName fallback when toolCall.name is omitted
+        payload_fallback = {
+            "hookEventName": "PreToolUse",
+            "conversationId": "c-agy-toolname-fallback",
+            "workspaceRoot": str(self.proj),
+            "toolName": "read_file",
+            "toolCall": {"args": {"Path": outside}},
+        }
+        _, out_fb = guard.handle(payload_fallback)
+        self.assertEqual(out_fb["decision"], "deny")
+        self.assertIn("outside fs_scope", out_fb["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

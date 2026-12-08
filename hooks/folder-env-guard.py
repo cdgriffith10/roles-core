@@ -350,6 +350,24 @@ def _evaluate_pre_tool(
     return None, None
 
 
+def _extract_tool_input(payload: dict, runtime: str) -> dict:
+    if runtime == "antigravity":
+        tc = payload.get("toolCall")
+        if not isinstance(tc, dict):
+            return {}
+        raw = tc.get("args")
+        if raw in (None, {}, ""):
+            raw = tc.get("arguments")
+    else:
+        raw = payload.get("tool_input")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def handle(payload: dict) -> tuple[str, dict | None]:
     runtime = detect_runtime(payload)
     event = str(
@@ -371,17 +389,11 @@ def handle(payload: dict) -> tuple[str, dict | None]:
         return runtime, _out_block(runtime, "deny", f"folder-env-guard: {parse_err}")
 
     tool_name = str(
-        ((payload.get("toolCall") or {}).get("name") or "")
+        (((payload.get("toolCall") or {}).get("name")) or payload.get("toolName") or "")
         if runtime == "antigravity"
         else (payload.get("tool_name") or "")
     )
-    tool_input = (
-        ((payload.get("toolCall") or {}).get("arguments") or {})
-        if runtime == "antigravity"
-        else (payload.get("tool_input") or {})
-    )
-    if not isinstance(tool_input, dict):
-        tool_input = {}
+    tool_input = _extract_tool_input(payload, runtime)
 
     policy = normalize_manifest(root_dir, raw_manifest)
     role, is_subagent = _agent_role(payload)

@@ -638,6 +638,53 @@ class TestAntigravityHook(unittest.TestCase):
                 p_existing = mod.resolve_state_path({"conversationId": "c1"}, "antigravity")
                 self.assertEqual(p_existing, p_ide)
 
+    def test_antigravity_post_tool_use_ask_question_marks_drake_answered(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            run_cli("init", "--state", str(st), "--mode", "microlab", "--topic", "PostToolUse test")
+            st_before = json.loads(st.read_text(encoding="utf-8"))
+            self.assertFalse(st_before["rounds"]["1"]["drake_answered"])
+
+            rc, out, err = run_hook(
+                {
+                    "hookEventName": "PostToolUse",
+                    "conversationId": "c-agy-post",
+                    "artifactDirectoryPath": td,
+                    "toolCall": {
+                        "name": "ask_question",
+                        "args": {"questions": [{"question": "What MDE should we target?"}]},
+                    },
+                    "toolResult": "5% MDE",
+                },
+                state_path=st,
+            )
+            self.assertEqual(rc, 0, msg=err)
+            self.assertEqual(out, {})
+            st_after = json.loads(st.read_text(encoding="utf-8"))
+            self.assertTrue(st_after["rounds"]["1"]["drake_answered"])
+
+    def test_antigravity_meta_verification_prompts_do_not_activate(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            st = Path(td) / "grill_state.json"
+            for idx, prompt in enumerate(
+                (
+                    "Another agent caught that NONE of the grilling subagents from my request were actually working",
+                    "I want to confirm that grilling sessions are auto-invoking another agent to funnel more questions in, that's occuring right?",
+                )
+            ):
+                rc, out, err = run_hook(
+                    {
+                        "hookEventName": "PreInvocation",
+                        "conversationId": f"c-false-{idx}",
+                        "artifactDirectoryPath": td,
+                        "lastUserInput": prompt,
+                    },
+                    state_path=st,
+                )
+                self.assertEqual(rc, 0, msg=err)
+                self.assertEqual(out, {}, msg=prompt)
+                self.assertFalse(st.exists(), msg=prompt)
+
 
 class TestClaudeCodeHook(unittest.TestCase):
     def test_non_grill_ask_user_question_allows_silently(self) -> None:

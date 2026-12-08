@@ -17,8 +17,9 @@ Events handled:
         3. Enforces round-k blind panel seats in microlab mode (>=experimenter_n experimenter-* + >=2 analyst-*
            plus all compiled `blind_seats_required`).
         4. Marks `asked_user = True` on allow.
-  - PostToolUse on AskUserQuestion (Claude Code):
-      Marks `drake_answered = True` in microlab mode and emits double-blind reveal instructions.
+  - PostToolUse on ask_question (Antigravity) / AskUserQuestion (Claude Code):
+      Marks `drake_answered = True` in microlab mode (returning `{}` on Antigravity so tool results
+      are preserved, and `additionalContext` reveal instructions on Claude Code).
 
 Stdlib-only; fails open safely on unexpected internal errors.
 """
@@ -468,21 +469,38 @@ def _find_dispatch_tag(prompt: str) -> tuple[str, dict[str, str]] | None:
     return None
 
 
+def _extract_tool_args(payload: dict[str, Any], runtime: str) -> dict[str, Any]:
+    if runtime == "antigravity":
+        tc = payload.get("toolCall")
+        if not isinstance(tc, dict):
+            return {}
+        raw = tc.get("args")
+        if raw in (None, {}, ""):
+            raw = tc.get("arguments")
+    else:
+        raw = payload.get("tool_input")
+    if isinstance(raw, str) and raw.strip():
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def handle_pre_subagent(
     payload: dict[str, Any],
     runtime: str,
     gp: ModuleType,
     script_path: Path | None,
 ) -> dict[str, Any] | None:
+    args = _extract_tool_args(payload, runtime)
     if runtime == "antigravity":
-        args = (payload.get("toolCall") or {}).get("args") or {}
         prompt = str(args.get("Prompt") or "")
         model = str(args.get("Model") or "").strip().lower()
         type_name = str(args.get("TypeName") or "").strip().lower()
         role_label = str(args.get("Role") or "")
         disallowed = DISALLOWED_MODELS_ANTIGRAVITY
     else:
-        args = payload.get("tool_input") or {}
         prompt = str(args.get("prompt") or "")
         model = str(args.get("model") or "").strip().lower()
         type_name = str(args.get("subagent_type") or "").strip().lower()
@@ -578,11 +596,7 @@ def handle_pre_ask_user(
     if not state or not state.get("active"):
         return _out_allow(runtime)
 
-    tool_args = (
-        ((payload.get("toolCall") or {}).get("args") or {})
-        if runtime == "antigravity"
-        else (payload.get("tool_input") or {})
-    )
+    tool_args = _extract_tool_args(payload, runtime)
 
     # 1. Double-blind user-side leak check
     user_leaks = gp.detect_panel_leak_to_user(tool_args)
@@ -723,7 +737,7 @@ def handle(payload: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
 
     if event == "PreToolUse":
         tool_name = str(
-            ((payload.get("toolCall") or {}).get("name") or "")
+            (((payload.get("toolCall") or {}).get("name")) or payload.get("toolName") or "")
             if runtime == "antigravity"
             else (payload.get("tool_name") or "")
         )
@@ -735,7 +749,7 @@ def handle(payload: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
 
     if event == "PostToolUse":
         tool_name = str(
-            ((payload.get("toolCall") or {}).get("name") or "")
+            (((payload.get("toolCall") or {}).get("name")) or payload.get("toolName") or "")
             if runtime == "antigravity"
             else (payload.get("tool_name") or "")
         )

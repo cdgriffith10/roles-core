@@ -143,6 +143,16 @@ class TestDetectGrillMode(unittest.TestCase):
             "build a grilling skill for claude code",
             "refactor the grill panel hook",
             "update the README to document grilling mode",
+            "Another agent caught that NONE of the grilling subagents from my request were actually working",
+            "I want to confirm that grilling sessions are auto-invoking another agent to funnel more questions in, that's occuring right?",
+            "Verify whether the grill hook is broken or false-triggering on status checks",
+            "Wait, is grilling still active?",
+            "is the grill hook working?",
+            "were the grilling subagents working?",
+            "I didn't ask for a grilling session",
+            "No grilling needed here, just fix the typo",
+            "Skip grilling for now",
+            "Don't do a grill session right now",
         )
         for text in meta_prompts:
             res = gp.detect_grill_mode(text)
@@ -164,6 +174,7 @@ class TestDetectGrillMode(unittest.TestCase):
             "Grill me on this microlab study spec",
             "Let's grill about the gate-policy experiment",
             "/grill-me ~/Desktop/Microlab/2026-12-07-gate-policy-quantity/spec.v1.md",
+            "Grilling session on running the experiment at scale",
         )
         for text in microlab_cases:
             res = gp.detect_grill_mode(text)
@@ -171,15 +182,33 @@ class TestDetectGrillMode(unittest.TestCase):
             self.assertEqual(res["mode"], "microlab", msg=text)
 
         general_cases = (
+            "/grill-me on this rollout",
             "/grilling our pricing model",
+            "grill me",
             "grill us on the rollout plan",
             "grill this architecture RFC",
             "grill my onboarding spec",
             "grill on the database schema",
+            "open to grill",
+            "I'm open to grill on the API design",
             "run a grill on the launch checklist",
             "start a grill on the auth flow",
             "start grilling the pricing page",
+            "start a grilling session on the auth migration",
             "design-tree interview on our API boundaries",
+            "do a grill session",
+            "do a grilling session",
+            "Let's do a grill session on the API",
+            "Are we ready for a grilling session",
+            "Do we want a grilling session",
+            "A grilling session on how our agents coordinate",
+            "Grilling session on production bugs",
+            "A grilling session on the broken checkout flow",
+            "Grilling session on whether this caching design works",
+            "Check our architecture in a grilling session",
+            "Audit the rollout plan in a grilling session",
+            "Validate this caching design in a grilling session",
+            "Fix the checkout flow in a grilling session",
         )
         for text in general_cases:
             res = gp.detect_grill_mode(text)

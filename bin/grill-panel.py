@@ -90,17 +90,19 @@ EXPLICIT_GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("phrase:grill this", re.compile(r"(?i)\bgrill\s+this\b")),
     ("phrase:grill my", re.compile(r"(?i)\bgrill\s+my\b")),
     ("phrase:grill on", re.compile(r"(?i)\bgrill\s+on\b")),
+    ("phrase:open to grill", re.compile(r"(?i)\bopen\s+to\s+grill(?:ing)?\b")),
     ("phrase:let's grill", re.compile(r"(?i)\blet'?s\s+(?:(?:start|keep)\s+)?grill(?:ing)?\b")),
     ("phrase:run a grill", re.compile(r"(?i)\brun\s+a\s+grill\b")),
     ("phrase:start grilling", re.compile(r"(?i)\b(?:start|keep)\s+grilling\b")),
     ("phrase:start a grill", re.compile(r"(?i)\bstart\s+a\s+grill\b")),
+    ("phrase:start grilling session", re.compile(r"(?i)\b(?:start|run|open|begin|do|have)\s+(?:a\s+)?grill(?:ing)?\s+(?:session|panel)s?\b")),
     ("phrase:design-tree interview", re.compile(r"(?i)\bdesign[\s-]+tree\s+interview\b")),
     ("phrase:interview relentlessly", re.compile(r"(?i)\binterview\s+me\s+relentlessly\b")),
 )
 
 SOFT_GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("phrase:grilling", re.compile(r"(?i)\bgrilling\b")),
-    ("phrase:grill panel", re.compile(r"(?i)\bgrill[\s-]+(?:panel|session)\b")),
+    ("phrase:grill panel", re.compile(r"(?i)\bgrill[\s-]+(?:panel|session)s?\b")),
 )
 
 GRILL_TRIGGER_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -112,20 +114,65 @@ META_GRILL_ARTIFACT_RX = re.compile(
     r"hooks?|scripts?|skills?|readme(?:\.md)?|plugins?|cli|subcommands?|"
     r"regex(?:es)?|unit\s*tests?|regression\s+tests?|test\s+suites?|"
     r"grill[\s_-]+panel(?:[\s_-]+hook)?(?:\.py)?|test_grill_panel(?:_hook)?(?:\.py)?|"
-    r"grill_state\.json|detect_grill_mode"
+    r"grill_state\.json|detect_grill_mode|"
+    r"grill(?:ing)?[\s_-]+(?:sub[\s-]?agents?|agents?|detectors?|triggers?|tooling)"
     r")\b"
 )
 META_GRILL_ACTION_RX = re.compile(
     r"(?i)(?:"
     r"\b(?:build|fix|patch|edit|update|modify|refactor|debug|implement|write|create|add|remove|delete|disable|enable|test|document)\b"
-    r"[^.!?\n]{0,60}"
-    r"\b(?:grill(?:ing)?|grill[\s_-]+(?:panel|session|hook|script|skill|mode|cli|detector))\b"
+    r"(?:\s+(?:the|a|an|this|our|your|my|new))?"
+    r"(?:\s+(?!in\b|with\b|via\b|during\b|through\b|before\b|after\b|for\b)[\w.-]+){0,2}"
+    r"\s+\bgrill(?:ing)?(?:\s+(?:panel|session|hook|script|skill|mode|cli|detector|sub[\s-]?agent|agent|trigger)s?)?\b"
     r"|"
-    r"\b(?:add|write|run|fix|update)\s+(?:a\s+|some\s+|new\s+)?tests?\s+(?:for|on|covering)\b"
+    r"\b(?:confirm|verify|check|inspect|audit|validate|investigate|diagnose|trace|explain|caught|noticed|saw|found)\b"
+    r"(?:"
+    r"\s+(?:that|whether|if|how|why)\b[^.!?\n]{0,60}\bgrill(?:ing)?\b"
+    r"|"
+    r"(?:\s+(?:the|a|an|this|our))?\s+\bgrill(?:ing)?[\s_-]+(?:panel|hook|script|skill|mode|cli|detector|sub[\s-]?agent|agent|trigger)s?\b"
+    r")"
+    r"|"
+    r"\bgrill(?:ing)?[\s_-]+(?:sub[\s-]?agents?|agents?|hooks?|detectors?|triggers?|panel[\s_-]*hook)\b"
+    r"[^.!?\n]{0,45}"
+    r"\b(?:work(?:ing|ed|s)?|broken|buggy|failing|failed|trigger(?:ed|ing|s)?|activat(?:ed|ing|e)|fir(?:ed|ing|e)|"
+    r"auto[\s-]?invok(?:ed|ing|e)|running|active|enabled|happening|occurring|occuring)\b"
+    r"|"
+    r"\b(?:the\s+)?grill(?:ing)?(?:\s+(?:sessions?|panels?|mode))?\s+"
+    r"(?:is|are|was|were|keeps?|kept|seems?\s+to\s+be|did(?:n't|\s+not)?|does(?:n't|\s+not)?)\s+"
+    r"(?:still\s+|currently\s+|actually\s+|always\s+|even\s+|not\s+|never\s+)?"
+    r"(?:active|enabled|working|work|broken|buggy|failing|failed|trigger(?:ing|ed)?|activat(?:ing|ed)?|fir(?:ing|ed)?|"
+    r"auto[\s-]?invok(?:ing|ed)?|running|happening|occurring|occuring)\b"
+    r"|"
+    r"\bnone\s+of\s+the\s+(?:[\w-]+\s+){0,3}grill(?:ing)?\b"
+    r"|"
+    r"\b(?:is|are|was|were)\s+(?:the\s+)?grill(?:ing)?(?:\s+(?:sessions?|panels?|sub[\s-]?agents?|agents?|hooks?|mode|detector|triggers?))?\s+"
+    r"(?:still\s+|currently\s+|actually\s+|even\s+|really\s+|not\s+)?"
+    r"(?:active|enabled|on|off|working|broken|buggy|running|firing|triggering|activating|auto[\s-]?invok(?:ing|ed)|installed|configured|happening|occurring|occuring)\b"
+    r"|"
+    r"\b(?:does|did|why\s+(?:did|does|is|are|was|were))\s+(?:the\s+)?grill(?:ing)?(?:\s+(?:sessions?|panels?|sub[\s-]?agents?|agents?|hooks?|mode|detector|triggers?))?\s+"
+    r"(?:still\s+|actually\s+|even\s+|not\s+|n't\s+)?"
+    r"(?:work|break|fail|trigger|activate|fire|auto[\s-]?invoke|run|happen|occur)\b"
+    r"|"
+    r"\b(?:add|write|run|fix|update)\s+(?:a\s+|some\s+|new\s+)?tests?\s+(?:for|on|covering)\s+(?:[\w-]+\s+){0,3}grill(?:ing)?\b"
     r"|"
     r"\bdone\s+as\s+(?:a\s+)?(?:hook|script|skill|cli|tool|plugin)\b"
     r"|"
     r"\bnote\s+in\s+(?:the\s+)?readme\b"
+    r")"
+)
+NEGATED_GRILL_RX = re.compile(
+    r"(?i)(?:"
+    r"\b(?:no|not|without|skip|stop|cancel|disable|avoid|never|hold\s+off\s+on)\s+"
+    r"(?:a\s+|any\s+|more\s+)?(?:grill(?:ing)?(?:\s+(?:sessions?|panels?))?|grill\s+(?:me|us|this))\b"
+    r"|"
+    r"\b(?:did(?:n't|\s+not)|do(?:n't|\s+not)|does(?:n't|\s+not)|not|never|won't|will\s+not)\s+"
+    r"(?:ask\s+for|want|need|mean|request|intend|do|start|run|open|begin|have)\s+"
+    r"(?:a\s+|any\s+|to\s+(?:do|start|run|open|begin|have)\s+(?:a\s+)?)?"
+    r"grill(?:ing)?(?:\s+(?:sessions?|panels?))?\b"
+    r"|"
+    r"\b(?:did(?:n't|\s+not)|do(?:n't|\s+not)|please\s+do(?:n't|\s+not))\s+grill\s+(?:me|us|this)\b"
+    r"|"
+    r"\bno\s+need\s+(?:to\s+(?:do\s+(?:a\s+)?|start\s+(?:a\s+)?)?|for\s+(?:a\s+)?)?grill(?:ing)?\b"
     r")"
 )
 
@@ -460,6 +507,11 @@ def _is_meta_grill_discussion(text: str) -> bool:
     return bool(META_GRILL_ARTIFACT_RX.search(text) or META_GRILL_ACTION_RX.search(text))
 
 
+def _is_negated_grill_request(text: str) -> bool:
+    """Return True when text explicitly declines, cancels, or negates a grill request."""
+    return bool(NEGATED_GRILL_RX.search(text))
+
+
 def detect_grill_mode(
     text: str,
     cwd: str = "",
@@ -490,12 +542,16 @@ def detect_grill_mode(
         if rx.search(raw):
             soft_reasons.append(label)
 
-    if hard_reasons or explicit_reasons:
+    if hard_reasons:
         reasons.extend(hard_reasons)
         reasons.extend(explicit_reasons)
         reasons.extend(soft_reasons)
-    elif soft_reasons and not _is_meta_grill_discussion(raw):
-        reasons.extend(soft_reasons)
+    elif not _is_negated_grill_request(raw):
+        if explicit_reasons:
+            reasons.extend(explicit_reasons)
+            reasons.extend(soft_reasons)
+        elif soft_reasons and not _is_meta_grill_discussion(raw):
+            reasons.extend(soft_reasons)
 
     if not reasons:
         return {
