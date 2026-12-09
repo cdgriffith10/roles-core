@@ -8,3 +8,4 @@ python3 hooks/test_folder_env_guard.py -v
 python3 lints/builder/python/test_python_lint.py -v
 python3 bin/test_grill_panel.py -v
 python3 hooks/test_grill_panel_hook.py -v
+python3 hooks/test_grounding_guard.py -v

@@ -311,6 +311,16 @@ python3 bin/grill-panel.py next-round --state grill_state.json
 
 ---
 
+## Token Grounding Guard (`hooks/grounding_guard.py` + `hooks/bench_grounding_guard.py`)
+
+Stdlib-only `O(N + M)` + `re.ASCII` token-grounding verifier ([`hooks/grounding_guard.py`](hooks/grounding_guard.py)) that checks whether numbers, units, versions, file paths, URLs, UUIDs, SHAs, and ticket IDs in candidate text are grounded in source text.
+
+* **CLI check:** `python3 hooks/grounding_guard.py --candidate <path|-> --source <path>` (or `--text` / `--source-text`) prints JSON `{"grounded": bool, "ungrounded": [...]}` and exits `0` when grounded or `1` when ungrounded tokens are found.
+* **Unit tests:** `python3 hooks/test_grounding_guard.py -v` (also run by `./ci.sh`).
+* **Reproducible benchmark:** `python3 hooks/bench_grounding_guard.py` measures `O(N + M)` scaling across `1K`-`64K` chars plus a causal `re.ASCII` vs non-`re.ASCII` control comparison.
+
+---
+
 ## Setup on Your Own Machine
 
 > **Multi-Runtime Posture:** Agent setups here span **Claude Code**, **Antigravity (Gemini)**, and **OpenAI / Codex** — do not assume one runtime's tuning or config applies unchanged to another.
